@@ -30,6 +30,18 @@ func NewRenderContext(text, source, traceID string, vars map[string]string) Rend
 		TraceID: strings.TrimSpace(traceID),
 		Vars:    copyStringMap(vars),
 	}
+	applyVarOverrides(&ctx)
+	if ctx.Title == "" && ctx.Text != "" {
+		ctx.Title = titleFromText(ctx.Text)
+	}
+	if ctx.Body == "" && ctx.Text != "" {
+		ctx.Body = ctx.Text
+	}
+	return ctx
+}
+
+// applyVarOverrides lets caller-supplied vars replace the built-in fields.
+func applyVarOverrides(ctx *RenderContext) {
 	for k, v := range ctx.Vars {
 		switch strings.TrimSpace(k) {
 		case "Text":
@@ -44,13 +56,6 @@ func NewRenderContext(text, source, traceID string, vars map[string]string) Rend
 			ctx.TraceID = strings.TrimSpace(v)
 		}
 	}
-	if ctx.Title == "" && ctx.Text != "" {
-		ctx.Title = titleFromText(ctx.Text)
-	}
-	if ctx.Body == "" && ctx.Text != "" {
-		ctx.Body = ctx.Text
-	}
-	return ctx
 }
 
 // RenderTemplate executes a cue template with fail-closed missing keys.
