@@ -128,13 +128,19 @@ func Stipend(ctx context.Context, slug string, ledger taskledger.Ledger, pub Pub
 		return taskledger.TraceSnapshot{}, err
 	}
 	if !reactorRunning {
-		if _, err := ledger.Apply(ev); err != nil {
-			return taskledger.TraceSnapshot{}, err
-		}
-		return ledger.Snapshot(in.TraceID)
+		return applyWithoutReactor(ledger, ev, in.TraceID)
 	}
 
 	return waitRemaining(ledger, in.TraceID, in.Amount)
+}
+
+// applyWithoutReactor records ev directly on the ledger when the hive reactor is
+// not running, so CLI callers see the new state immediately.
+func applyWithoutReactor(ledger taskledger.Ledger, ev protocol.Event, traceID string) (taskledger.TraceSnapshot, error) {
+	if _, err := ledger.Apply(ev); err != nil {
+		return taskledger.TraceSnapshot{}, err
+	}
+	return ledger.Snapshot(traceID)
 }
 
 // Consume publishes SIGNAL/energy.consume. When the hive reactor is not running,
