@@ -200,6 +200,81 @@ func TestAttributableDiffFromSectorWorkspace(t *testing.T) {
 	}
 }
 
+// A submodule whose worktree carries uncommitted content is listed by
+// `git diff HEAD --name-only` as a changed path, but it is a directory: handing it
+// to hash-object aborts collection with "Unable to hash <path>". Such a path has to
+// hash by its checked-out commit, which is unchanged, so it stays unattributable.
+func TestAttributableDiffToleratesDirtySubmodule(t *testing.T) {
+	repo, sub := initRepoWithSubmodule(t)
+
+	ctx := context.Background()
+	baseline, err := adapters.CaptureWorkspaceBaseline(ctx, repo)
+	if err != nil {
+		t.Fatalf("baseline capture must tolerate a dirty submodule: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(sub, "tracked.txt"), []byte("sub\nrun change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	diff, err := adapters.AttributableDiff(ctx, repo, baseline)
+	if err != nil {
+		t.Fatalf("attributable diff must tolerate a dirty submodule: %v", err)
+	}
+	if strings.TrimSpace(diff) != "" {
+		t.Fatalf("uncommitted submodule content must not be attributable: %q", diff)
+	}
+}
+
+// A submodule that moved to another commit during the run is a real change and the
+// only submodule change a superproject diff can express.
+func TestAttributableDiffIncludesSubmoduleCommitMove(t *testing.T) {
+	repo, sub := initRepoWithSubmodule(t)
+
+	ctx := context.Background()
+	baseline, err := adapters.CaptureWorkspaceBaseline(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(sub, "tracked.txt"), []byte("sub\nsecond commit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, sub, "commit", "-am", "move submodule")
+
+	diff, err := adapters.AttributableDiff(ctx, repo, baseline)
+	if err != nil {
+		t.Fatalf("attributable diff must tolerate a moved submodule: %v", err)
+	}
+	if !strings.Contains(diff, "Subproject commit") {
+		t.Fatalf("attributable diff missing submodule move: %q", diff)
+	}
+}
+
+// initRepoWithSubmodule builds a repository with a committed submodule and returns
+// both paths. The submodule is cloned from a local directory, which git refuses
+// unless the file protocol is allowed explicitly.
+func initRepoWithSubmodule(t *testing.T) (repo, sub string) {
+	t.Helper()
+	repo = initGitRepo(t)
+	origin := filepath.Join(t.TempDir(), "sub-origin")
+	if err := os.MkdirAll(origin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, origin, "init")
+	runGit(t, origin, "config", "user.email", "bee@test.local")
+	runGit(t, origin, "config", "user.name", "Bee")
+	if err := os.WriteFile(filepath.Join(origin, "tracked.txt"), []byte("sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, origin, "add", "tracked.txt")
+	runGit(t, origin, "commit", "-m", "sub init")
+
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", origin, "sub")
+	runGit(t, repo, "commit", "-m", "add submodule")
+	return repo, filepath.Join(repo, "sub")
+}
+
 func initGitRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
