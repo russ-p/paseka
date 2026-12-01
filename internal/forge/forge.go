@@ -166,6 +166,10 @@ func validateResponse(op string, resp Response) error {
 	if !resp.Found {
 		return nil
 	}
+	return validateFound(resp)
+}
+
+func validateFound(resp Response) error {
 	if strings.TrimSpace(resp.URL) == "" {
 		return fmt.Errorf("forge: url is required when found is true")
 	}
