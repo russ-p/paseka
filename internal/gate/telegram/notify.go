@@ -194,16 +194,28 @@ func (n *Notifier) handleEvent(ev protocol.Event) error {
 	if _, ok := n.trailScope(ev.TraceID); !ok {
 		return nil
 	}
+	switch ev.Type {
+	case protocol.EventSignal:
+		return n.handleSignalEvent(ev)
+	case protocol.EventVerification:
+		if protocol.PayloadKind(ev.Payload) != string(protocol.TaskEventCompleted) {
+			return nil
+		}
+		return n.handleTaskCompletedEvent(ev)
+	default:
+		return nil
+	}
+}
+
+func (n *Notifier) handleSignalEvent(ev protocol.Event) error {
 	kind := protocol.PayloadKind(ev.Payload)
 	switch {
-	case ev.Type == protocol.EventSignal && kind == string(protocol.SignalSessionInvite):
+	case kind == string(protocol.SignalSessionInvite):
 		return n.handleInviteEvent(ev)
-	case ev.Type == protocol.EventSignal && protocol.IsEnergyObservation(kind):
+	case protocol.IsEnergyObservation(kind):
 		return n.handleEnergyObservationEvent(ev)
-	case ev.Type == protocol.EventSignal && kind == string(protocol.TaskEventStatus):
+	case kind == string(protocol.TaskEventStatus):
 		return n.handleTaskStatusEvent(ev)
-	case ev.Type == protocol.EventVerification && kind == string(protocol.TaskEventCompleted):
-		return n.handleTaskCompletedEvent(ev)
 	default:
 		return nil
 	}
