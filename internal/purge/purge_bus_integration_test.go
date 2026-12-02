@@ -15,12 +15,13 @@ import (
 	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/purge"
 	"github.com/russ-p/paseka/internal/taskledger"
+	"github.com/russ-p/paseka/internal/testenv"
 )
 
 func TestPurgeBusTrace(t *testing.T) {
-	url := os.Getenv("PASEKA_NATS_URL")
-	if url == "" {
-		url = "nats://127.0.0.1:4222"
+	url, ok := testenv.NATSURL()
+	if !ok {
+		t.Skip("PASEKA_TEST_NATS_URL is not set")
 	}
 
 	repo := initTestRepo(t)
@@ -162,9 +163,9 @@ func TestPurgeBusTrace(t *testing.T) {
 }
 
 func TestPurgeBusReseedEnergy(t *testing.T) {
-	url := os.Getenv("PASEKA_NATS_URL")
-	if url == "" {
-		url = "nats://127.0.0.1:4222"
+	url, ok := testenv.NATSURL()
+	if !ok {
+		t.Skip("PASEKA_TEST_NATS_URL is not set")
 	}
 
 	repo := initTestRepo(t)

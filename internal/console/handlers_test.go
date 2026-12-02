@@ -25,6 +25,7 @@ import (
 	"github.com/russ-p/paseka/internal/runtime"
 	"github.com/russ-p/paseka/internal/sessions"
 	"github.com/russ-p/paseka/internal/taskledger"
+	"github.com/russ-p/paseka/internal/testenv"
 	"github.com/russ-p/paseka/internal/worktree"
 )
 
@@ -1387,9 +1388,9 @@ func TestEnergyAddAPIHandler(t *testing.T) {
 	})
 
 	t.Run("happy", func(t *testing.T) {
-		url := os.Getenv("PASEKA_NATS_URL")
-		if url == "" {
-			url = "nats://127.0.0.1:4222"
+		url, ok := testenv.NATSURL()
+		if !ok {
+			t.Skip("PASEKA_TEST_NATS_URL is not set")
 		}
 		ctxColony := setupConsoleHomeWithNATS(t, repo, url)
 		client, err := bus.ConnectColony(ctxColony, true)
@@ -1769,9 +1770,9 @@ body: "{{.Body}}"
 }
 
 func TestCuesAPIRunWithNATS(t *testing.T) {
-	url := os.Getenv("PASEKA_NATS_URL")
-	if url == "" {
-		url = "nats://127.0.0.1:4222"
+	url, ok := testenv.NATSURL()
+	if !ok {
+		t.Skip("PASEKA_TEST_NATS_URL is not set")
 	}
 	repo := initConsoleRepo(t)
 	writeConsoleCue(t, repo, "cheap.yaml", `description: Cheap ingress

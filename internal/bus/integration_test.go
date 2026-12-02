@@ -4,19 +4,19 @@ package bus_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/russ-p/paseka/internal/bus"
 	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/taskledger"
+	"github.com/russ-p/paseka/internal/testenv"
 )
 
 func TestIntegrationPublishAndReplay(t *testing.T) {
-	url := os.Getenv("PASEKA_NATS_URL")
-	if url == "" {
-		url = "nats://127.0.0.1:4222"
+	url, ok := testenv.NATSURL()
+	if !ok {
+		t.Skip("PASEKA_TEST_NATS_URL is not set")
 	}
 	cfg := bus.Config{
 		URL:           url,
@@ -53,9 +53,9 @@ func TestIntegrationPublishAndReplay(t *testing.T) {
 }
 
 func TestIntegrationPurgeTrace(t *testing.T) {
-	url := os.Getenv("PASEKA_NATS_URL")
-	if url == "" {
-		url = "nats://127.0.0.1:4222"
+	url, ok := testenv.NATSURL()
+	if !ok {
+		t.Skip("PASEKA_TEST_NATS_URL is not set")
 	}
 	cfg := bus.Config{
 		URL:           url,
