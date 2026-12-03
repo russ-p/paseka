@@ -115,16 +115,52 @@ describe('createReviewStore', () => {
 		expect(getMergeDiff).toHaveBeenCalledTimes(2);
 	});
 
-	it('keeps a selected item readable across a poll that no longer lists it', async () => {
-		// The operator is still reading it; emptying the page under them because a
-		// queue moved would be worse than showing a proposal that has left the queue.
+	it('re-reads the selected task once the queue drops it, so a decision replaces the stale row', async () => {
+		// After approve the queue no longer lists the item, but the row the page is
+		// showing still says `canApprove`. Keeping it would leave live buttons on a
+		// proposal that is already merged, so the task itself is read instead.
+		const listReviews = vi
+			.fn<() => Promise<ReviewQueue>>()
+			.mockResolvedValueOnce(reviewQueue())
+			.mockResolvedValueOnce({ items: [], count: 0 });
+		const getTask = vi.fn(async (traceId: string, taskId: string) =>
+			taskDetail({
+				traceId,
+				taskId,
+				status: 'completed',
+				canApprove: false,
+				canReject: false,
+				canDiscard: false,
+				isFinal: true
+			})
+		);
+		const store = createReviewStore({
+			listReviews,
+			getTask,
+			getMergeDiff: async (traceId) => mergeDiff({ traceId }),
+			pollIntervalMs: 0
+		});
+		await store.start();
+		await store.select('trace-01a0bd6963faa14f', '_review');
+		expect(store.current?.canApprove).toBe(true);
+
+		await store.refresh();
+
+		expect(getTask).toHaveBeenCalledWith('trace-01a0bd6963faa14f', '_review');
+		expect(store.current?.status).toBe('completed');
+		expect(store.current?.canApprove).toBe(false);
+	});
+
+	it('keeps the stale item readable when the replacement read fails', async () => {
 		const listReviews = vi
 			.fn<() => Promise<ReviewQueue>>()
 			.mockResolvedValueOnce(reviewQueue())
 			.mockResolvedValueOnce({ items: [], count: 0 });
 		const store = createReviewStore({
 			listReviews,
-			getTask: async () => taskDetail(),
+			getTask: async () => {
+				throw new Error('task not found');
+			},
 			getMergeDiff: async (traceId) => mergeDiff({ traceId }),
 			pollIntervalMs: 0
 		});
@@ -133,7 +169,10 @@ describe('createReviewStore', () => {
 
 		await store.refresh();
 
+		// The operator is still reading it; emptying the page under them because a
+		// queue moved would be worse than showing the proposal that has left it.
 		expect(store.current?.taskId).toBe('_review');
+		expect(store.detailError).toBe('task not found');
 	});
 
 	it('keeps the queue on screen through a failed read', async () => {

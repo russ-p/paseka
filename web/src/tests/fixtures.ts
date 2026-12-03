@@ -854,6 +854,7 @@ export function reviewQueueItem(overrides: Partial<ReviewQueueItem> = {}): Revie
 		traceId: 'trace-01a0bd6963faa14f',
 		taskId: '002-merge-body-compose',
 		title: 'Merge body compose + approve preview',
+		status: 'waiting_review',
 		phase: 'work',
 		review: 'required',
 		summary: 'Composed the merge body from the trail summary.',

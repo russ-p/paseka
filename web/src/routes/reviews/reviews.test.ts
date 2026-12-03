@@ -373,6 +373,90 @@ describe('review detail', () => {
 		await waitFor(() => expect(h.listReviews.mock.calls.length).toBeGreaterThan(1));
 		expect(h.toasts.items.at(-1)?.tone).toBe('success');
 	});
+
+	it('renders a finished review read-only, with its real status and outcome', async () => {
+		const h = harness(reviewQueue({ items: [], count: 0 }), mergeDiff(), [
+			taskDetail({
+				taskId: '_review',
+				traceId: 'trace-01a0bd6963faa14f',
+				title: 'Human review and merge',
+				status: 'completed',
+				isFinal: true,
+				phase: 'merge',
+				summary: 'Merged the trail into main.',
+				commit: 'c'.repeat(40),
+				pullRequest: { url: 'https://forge.example/paseka/12', number: 12, state: 'merged' },
+				canApprove: false,
+				canReject: false,
+				canDiscard: false
+			})
+		]);
+		render(ReviewDetail, {
+			store: h.store,
+			traceId: 'trace-01a0bd6963faa14f',
+			taskId: '_review',
+			toasts: h.toasts
+		});
+
+		// The deep link resolves to the task itself instead of "Proposal not found".
+		expect(await screen.findByRole('heading', { name: 'Human review and merge' })).toBeInTheDocument();
+		expect(screen.queryByText('Proposal not found')).not.toBeInTheDocument();
+		// The badge and the identity row carry the status the ledger recorded.
+		expect(screen.getAllByText('completed').length).toBeGreaterThan(0);
+		expect(screen.queryByText('waiting review')).not.toBeInTheDocument();
+		expect(screen.queryByText(/Waiting since/)).not.toBeInTheDocument();
+		expect(await screen.findByText(/nothing left to act on/)).toBeInTheDocument();
+		expect(screen.getAllByText('c'.repeat(40)).length).toBeGreaterThan(0);
+		const prLinks = screen.getAllByRole('link', { name: 'https://forge.example/paseka/12' });
+		expect(prLinks.length).toBeGreaterThan(0);
+		for (const link of prLinks) expect(link).toHaveAttribute('href', 'https://forge.example/paseka/12');
+		expect(screen.queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Reject/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Discard/ })).not.toBeInTheDocument();
+	});
+
+	it('switches to the read-only outcome as soon as an approval leaves the queue', async () => {
+		stubFetch(() => new Response(JSON.stringify({ traceId: 'trace-1', taskId: '_review' })));
+		const listReviews = vi
+			.fn<() => Promise<ReviewQueue>>()
+			.mockResolvedValueOnce(reviewQueue())
+			.mockResolvedValue({ items: [], count: 0 });
+		const getTask = vi.fn(async (traceId: string, taskId: string) =>
+			taskDetail({
+				traceId,
+				taskId,
+				status: 'completed',
+				isFinal: true,
+				phase: 'merge',
+				commit: 'd'.repeat(40),
+				canApprove: false,
+				canReject: false,
+				canDiscard: false
+			})
+		);
+		const store = createReviewStore({
+			listReviews,
+			getTask,
+			getMergeDiff: async (traceId) => mergeDiff({ traceId }),
+			pollIntervalMs: 0
+		});
+		const toasts = createToastStore(0);
+		render(ReviewDetail, {
+			store,
+			traceId: 'trace-01a0bd6963faa14f',
+			taskId: '_review',
+			toasts
+		});
+		await userEvent.click(await screen.findByRole('button', { name: 'Approve…' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+		await waitFor(() => expect(store.current?.status).toBe('completed'));
+		expect(screen.getAllByText('completed').length).toBeGreaterThan(0);
+		expect(screen.queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Reject/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Discard/ })).not.toBeInTheDocument();
+		expect(screen.getAllByText('d'.repeat(40)).length).toBeGreaterThan(0);
+	});
 });
 
 describe('merge preview', () => {

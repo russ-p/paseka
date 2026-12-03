@@ -878,6 +878,12 @@ export interface ReviewQueueItem {
 	traceId: string;
 	taskId: string;
 	title: string;
+	/**
+	 * The task's lifecycle status. A queue row is always `waiting_review`, but a
+	 * finished review read through the task detail carries its real status so the
+	 * page can render it read-only instead of guessing.
+	 */
+	status: string;
 	/** The ledger phase; `merge` is the final gate, not `review: final` read as one. */
 	phase?: string;
 	review: string;

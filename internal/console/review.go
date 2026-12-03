@@ -32,6 +32,10 @@ type ReviewQueueItem struct {
 	TraceID string `json:"traceId"`
 	TaskID  string `json:"taskId"`
 	Title   string `json:"title"`
+	// Status is the task's lifecycle status. The queue only lists
+	// `waiting_review`, but a deep link or a stale row re-read from the task
+	// itself needs the real word to render a finished review read-only.
+	Status string `json:"status"`
 	// Phase is the ledger phase: `merge` is the final gate, `closing` a wrap-up
 	// round, `work` an ordinary task that stopped at a review gate.
 	Phase  string `json:"phase"`
@@ -340,6 +344,7 @@ func reviewQueueItemFromTask(item hiveview.TaskListItem) ReviewQueueItem {
 		TraceID:              item.TraceID,
 		TaskID:               item.TaskID,
 		Title:                item.Title,
+		Status:               item.Status,
 		Phase:                item.Phase,
 		Review:               item.Review,
 		Bee:                  item.Bee,

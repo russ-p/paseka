@@ -6,7 +6,7 @@
 	import ReviewActions from '$lib/components/ReviewActions.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import { formatTimestamp, taskReviewLabel } from '$lib/format';
+	import { formatTimestamp, taskReviewLabel, taskStatusLabel } from '$lib/format';
 	import { buildMergeDiffFiles } from '$lib/diff';
 	import {
 		consolePath,
@@ -51,7 +51,14 @@
 	 * `review: required` stop that delivers nothing.
 	 */
 	const isMergeGate = $derived(item?.phase === 'merge');
-	const canAct = $derived(item?.canApprove === true && item?.canReject === true);
+	/**
+	 * The real lifecycle status, from the queue row or from the task re-read once
+	 * the queue dropped it. Only a `waiting_review` item is still a decision; every
+	 * other status is a closed review that renders read-only.
+	 */
+	const status = $derived(item?.status ?? '');
+	const isWaiting = $derived(status === 'waiting_review');
+	const canAct = $derived(isWaiting && item?.canApprove === true && item?.canReject === true);
 	const prUrl = $derived(item?.pullRequest?.url);
 
 	const metaRows = $derived<MetaRow[]>(
@@ -75,6 +82,7 @@
 	 */
 	function reviewGateRows(current: NonNullable<typeof item>): MetaRow[] {
 		const rows: MetaRow[] = [];
+		rows.push({ label: 'Status', value: taskStatusLabel(current.status) });
 		if (current.bee) rows.push({ label: 'Bee', value: current.bee, mono: true });
 		if (current.sector) rows.push({ label: 'Sector', value: current.sector, mono: true });
 		rows.push({ label: 'Review', value: taskReviewLabel(current.review) });
@@ -105,6 +113,45 @@
 		return 'local merge';
 	}
 
+	/**
+	 * What a closed review leaves behind: the status it settled into, and the
+	 * commit or pull request when the decision produced one. A read-only review
+	 * says what happened instead of showing buttons that would be refused.
+	 */
+	function outcomeRowsFor(current: NonNullable<typeof item>): MetaRow[] {
+		const rows: MetaRow[] = [{ label: 'Status', value: taskStatusLabel(current.status) }];
+		const fetched = 'source' in current ? current : null;
+		if (fetched?.commit) {
+			rows.push({
+				label: 'Commit',
+				value: fetched.commit,
+				mono: true,
+				copy: true,
+				hint: [fetched.commit]
+			});
+		}
+		const url = current.pullRequest?.url;
+		if (url) rows.push({ label: 'Pull request', value: url, href: url });
+		return rows;
+	}
+
+	/** The sentence that replaces the action buttons once a review is closed. */
+	function outcomeNoteFor(value: string): string {
+		switch (value) {
+			case 'completed':
+				return 'This review is closed. The decision is recorded; there is nothing left to act on.';
+			case 'cancelled':
+				return 'This review was discarded. The worktree is kept, so the work can be revived later.';
+			case 'ready':
+			case 'running':
+				return 'This review was returned to the trail for another pass. It is no longer waiting on a decision.';
+			case 'failed':
+				return 'This task failed. It is no longer waiting on a decision.';
+			default:
+				return 'This review is no longer waiting on a decision.';
+		}
+	}
+
 	function settled(outcome: { tone: 'success' | 'warning'; message: string }): void {
 		toasts.push(outcome.tone, outcome.message);
 		void store.refresh();
@@ -122,12 +169,16 @@
 			<div class="flex flex-wrap items-center gap-2">
 				<h1 class="text-2xl font-bold">{item?.title ?? taskId ?? 'Review'}</h1>
 				{#if item}
-					<StatusBadge status="waiting_review" label="waiting review" />
+					<StatusBadge status={status} label={taskStatusLabel(status)} />
 				{/if}
 			</div>
 			{#if item}
 				<p class="text-base-content/70">
-					Waiting since {formatTimestamp(item.updatedAt)}
+					{#if isWaiting}
+						Waiting since {formatTimestamp(item.updatedAt)}
+					{:else}
+						Updated {formatTimestamp(item.updatedAt)}
+					{/if}
 					{#if item.bee}— {item.bee}{/if}
 				</p>
 			{/if}
@@ -170,6 +221,17 @@
 				</p>
 			{/if}
 		</Section>
+
+		<!-- A finished review has no decision left, so it renders the record
+		     instead of the forms: the status it settled into and whatever the
+		     decision produced. A deep link to one must land here, not on a
+		     "Proposal not found" page or a stale waiting badge. -->
+		{#if !isWaiting}
+			<Section id="review-outcome" title="Outcome" note={taskStatusLabel(status)}>
+				<MetaList rows={outcomeRowsFor(item)} label="Review outcome" columns={2} />
+				<p class="mt-3 text-sm text-base-content/70">{outcomeNoteFor(status)}</p>
+			</Section>
+		{/if}
 
 		<!-- The gate body is the copy the colony authored for this merge, rendered
 		     against the trail's task inventory. It replaces the fixed sentence the
