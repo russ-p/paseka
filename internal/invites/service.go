@@ -165,16 +165,9 @@ func (s *Service) PublishPending(ctx context.Context, traceID string, payload pr
 	if traceID == "" {
 		return protocol.Event{}, fmt.Errorf("invites: traceId is required")
 	}
-	payload.Kind = protocol.SignalSessionInvite
-	if strings.TrimSpace(payload.InviteID) == "" {
-		id, err := ids.Prefixed("inv-")
-		if err != nil {
-			return protocol.Event{}, err
-		}
-		payload.InviteID = id
-	}
-	if payload.Status == "" {
-		payload.Status = protocol.InviteStatusPending
+	payload, err := normalizeInvitePayload(payload)
+	if err != nil {
+		return protocol.Event{}, err
 	}
 
 	raw, err := json.Marshal(payload)
@@ -299,6 +292,23 @@ func (s *Service) publishReady(ctx context.Context, invite homestate.InviteEntry
 		pub = client
 	}
 	return pub.PublishEvent(ctx, ev)
+}
+
+// normalizeInvitePayload fills defaults for a session.invite payload and
+// generates an invite id when one is missing.
+func normalizeInvitePayload(payload protocol.SessionInvitePayload) (protocol.SessionInvitePayload, error) {
+	payload.Kind = protocol.SignalSessionInvite
+	if strings.TrimSpace(payload.InviteID) == "" {
+		id, err := ids.Prefixed("inv-")
+		if err != nil {
+			return payload, err
+		}
+		payload.InviteID = id
+	}
+	if payload.Status == "" {
+		payload.Status = protocol.InviteStatusPending
+	}
+	return payload, nil
 }
 
 func (s *Service) publisher() bus.Publisher {
