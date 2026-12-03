@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Drawer from '$lib/components/Drawer.svelte';
 	import { listBees } from '$lib/api/client';
 	import { createSessionStore } from '$lib/stores/session.svelte';
@@ -7,11 +8,17 @@
 
 	let {
 		open,
+		initialTraceId = '',
 		onclose,
 		onlaunched,
 		store = createSessionStore()
 	}: {
 		open: boolean;
+		/**
+		 * Prefills the trail field when the drawer is opened from inside a trail — the
+		 * same editable prefill `BeeRunDrawer` follows. Clearing it starts a fresh trail.
+		 */
+		initialTraceId?: string;
 		onclose: () => void;
 		/** Fired with the started session, so the caller can navigate to it. */
 		onlaunched?: (session: Session) => void;
@@ -60,7 +67,9 @@
 		body = '';
 		rawPrompt = '';
 		bee = '';
-		traceId = '';
+		// The prop is read untracked, like `BeeRunDrawer`'s trail: a page re-rendering
+		// while the drawer is open must not wipe a half-written form.
+		traceId = untrack(() => initialTraceId);
 		intent = '';
 		rawMode = false;
 		error = '';
@@ -219,8 +228,13 @@
 					bind:value={traceId}
 				/>
 				<span class="fieldset-label">
-					Leave empty for a new trail, or name a standing one to hold the session with the rest
-					of its work.
+					{#if initialTraceId}
+						Prefilled with the trail you opened this from, so the session joins it rather than
+						opening a second one. Clear it for a new trail.
+					{:else}
+						Leave empty for a new trail, or name a standing one to hold the session with the rest
+						of its work.
+					{/if}
 				</span>
 			</div>
 		</div>
