@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { base } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { Download, Zap } from 'lucide-svelte';
 	import ArtifactViewModal from '$lib/components/ArtifactViewModal.svelte';
 	import BeeRunDrawer from '$lib/components/BeeRunDrawer.svelte';
@@ -9,13 +10,21 @@
 	import MetaList from '$lib/components/MetaList.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import SignalCard from '$lib/components/SignalCard.svelte';
+	import SplitButton from '$lib/components/SplitButton.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
+	import SessionLaunchDrawer from '../../sessions/SessionLaunchDrawer.svelte';
 	import TrailConfigPanel from './TrailConfigPanel.svelte';
 	import TrailForkPanel from './TrailForkPanel.svelte';
 	import TrailConfigHistory from './TrailConfigHistory.svelte';
 	import { createTraceStore, type TraceStore } from '$lib/stores/trace.svelte';
 	import { toastStore, type ToastStore } from '$lib/stores/toast.svelte';
-	import { consolePath, runDetailPath, taskDetailPath, traceTimelinePath } from '$lib/navigation';
+	import {
+		consolePath,
+		runDetailPath,
+		sessionDetailPath,
+		taskDetailPath,
+		traceTimelinePath
+	} from '$lib/navigation';
 	import {
 		artifactIsSkillProposal,
 		artifactLabel,
@@ -39,7 +48,7 @@
 		usageRows
 	} from '$lib/format';
 	import type { MetaRow } from '$lib/format';
-	import type { ArtifactView, RunBeeResult } from '$lib/api/types';
+	import type { ArtifactView, RunBeeResult, Session } from '$lib/api/types';
 
 	let {
 		traceId,
@@ -55,6 +64,7 @@
 
 	let viewing = $state<ArtifactView | null>(null);
 	let running = $state(false);
+	let launching = $state(false);
 	let exporting = $state(false);
 
 	/**
@@ -76,6 +86,18 @@
 	function beeRan(result: RunBeeResult): void {
 		toasts.push('success', `Run started on ${result.bee} — trail ${result.traceId}`);
 	}
+
+	/**
+	 * A session is a live terminal, so the launch goes where it can be attached to —
+	 * the same `onlaunched` contract the Sessions page follows. Staying here would
+	 * leave the operator on the trail with no way to see what they just started.
+	 */
+	function sessionLaunched(session: Session): void {
+		void goto(sessionDetailPath(base, session.sessionId));
+	}
+
+	/** The secondary action behind the split's chevron: the shared launch form. */
+	const runActions = [{ label: 'Launch session', onselect: () => (launching = true) }];
 
 	const detail = $derived(store.detail);
 	const tasks = $derived(detail?.tasks ?? []);
@@ -229,15 +251,14 @@
 					<Download class="h-4 w-4" strokeWidth={2.5} />
 					Export
 				</button>
-				<button
+				<SplitButton
 					id="trace-run-bee"
-					type="button"
-					class="btn btn-primary btn-sm"
-					onclick={() => (running = true)}
-				>
-					<Zap class="h-4 w-4" strokeWidth={2.5} />
-					Run bee
-				</button>
+					label="Run bee"
+					icon={Zap}
+					menuLabel="More run actions"
+					items={runActions}
+					onprimary={() => (running = true)}
+				/>
 			</div>
 		</div>
 		{#if detail?.summary}
@@ -432,6 +453,13 @@
 	{traceId}
 	onclose={() => (running = false)}
 	onran={beeRan}
+/>
+
+<SessionLaunchDrawer
+	open={launching}
+	initialTraceId={traceId}
+	onclose={() => (launching = false)}
+	onlaunched={sessionLaunched}
 />
 
 <ExportTraceModal

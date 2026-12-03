@@ -5,8 +5,19 @@ import TraceDetail from './TraceDetail.svelte';
 import { createTraceStore, type TraceStore } from '$lib/stores/trace.svelte';
 import { createToastStore, type ToastStore } from '$lib/stores/toast.svelte';
 import { ApiError } from '$lib/api/client';
-import { artifactView, bee, eventFeedItem, traceDetail } from '../../../tests/fixtures';
+import { artifactView, bee, eventFeedItem, session, traceDetail } from '../../../tests/fixtures';
 import type { ArtifactView, EnergyAddResult, TraceDetail as TraceDetailPayload } from '$lib/api/types';
+
+/**
+ * A launch navigates, and a test renderer has no router: `goto` is recorded rather
+ * than followed, so the test can assert the drawer went to the session it started.
+ */
+const goto = vi.fn(async () => {});
+vi.mock('$app/navigation', () => ({
+	goto: (...args: unknown[]) => goto(...(args as [])),
+	replaceState: (url: string | URL, state: App.PageState) =>
+		window.history.replaceState(state, '', url)
+}));
 
 const traceId = 'trace-01a0bd6963faa14f';
 
@@ -48,6 +59,7 @@ function renderDetail(
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	goto.mockClear();
 });
 
 describe('trace detail', () => {
@@ -667,7 +679,15 @@ describe('trace detail', () => {
 		);
 
 		const before = reads;
-		await user.click(screen.getByRole('button', { name: 'Run bee' }));
+		// The header action is a split control: the primary segment runs a bee, and
+		// the chevron is a separate, separately named button for the other action.
+		const primary = screen.getByRole('button', { name: 'Run bee' });
+		const more = screen.getByRole('button', { name: 'More run actions' });
+		expect(primary).toHaveAttribute('id', 'trace-run-bee');
+		expect(more).toHaveAttribute('aria-haspopup', 'menu');
+		expect(more).toHaveAttribute('aria-expanded', 'false');
+		expect(more).not.toBe(primary);
+		await user.click(primary);
 		await user.selectOptions(await screen.findByLabelText('Bee'), 'sweeper');
 		// A run started from inside a trail joins that trail: the field arrives
 		// prefilled, so the operator does not retype an id the page is already named by.
@@ -687,6 +707,88 @@ describe('trace detail', () => {
 		// run in — a read in the same second would only report a run the server has
 		// not written yet.
 		expect(reads).toBe(before);
+	});
+
+	it('opens the shared launch form from the split menu, prefilled with this trail, and goes to the session', async () => {
+		const user = userEvent.setup();
+		const posts: unknown[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input);
+				if (url === '/api/bees') {
+					return new Response(JSON.stringify([bee()]), {
+						status: 200,
+						headers: { 'Content-Type': 'application/json' }
+					});
+				}
+				if (url === '/api/invites') {
+					return new Response(JSON.stringify([]), {
+						status: 200,
+						headers: { 'Content-Type': 'application/json' }
+					});
+				}
+				if (url === '/api/sessions' && init?.method === 'POST') {
+					if (init.body) posts.push(JSON.parse(String(init.body)));
+					return new Response(JSON.stringify(session({ sessionId: 'agent-new', traceId })), {
+						status: 201,
+						headers: { 'Content-Type': 'application/json' }
+					});
+				}
+				return new Response('not found', { status: 404 });
+			})
+		);
+		renderDetail();
+		await screen.findByRole('heading', { name: 'Refactor the adapter seam', level: 1 });
+
+		const more = screen.getByRole('button', { name: 'More run actions' });
+		await user.click(more);
+
+		const menu = await screen.findByRole('menu', { name: 'More run actions' });
+		expect(more).toHaveAttribute('aria-expanded', 'true');
+		await user.click(within(menu).getByRole('menuitem', { name: 'Launch session' }));
+
+		const drawer = await screen.findByRole('dialog', { name: 'Launch session' });
+		const trail = within(drawer).getByLabelText('Trail ID');
+		// The shared form arrives prefilled with this trail, and stays editable: the
+		// operator can clear it to start a fresh trail rather than a second one.
+		expect(trail).toHaveValue(traceId);
+		await user.clear(trail);
+		expect(trail).toHaveValue('');
+		await user.type(trail, traceId);
+
+		await user.type(within(drawer).getByLabelText('Task'), 'Watch the seam');
+		await user.click(within(drawer).getByRole('button', { name: 'Launch session' }));
+
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/sessions/agent-new'));
+		// The prefill is what was actually launched, not only what the field showed.
+		expect(posts[0]).toMatchObject({ bee: 'builder', body: 'Watch the seam', traceId });
+	});
+
+	it('opens and closes the split menu by keyboard, returning focus to its trigger', async () => {
+		const user = userEvent.setup();
+		renderDetail();
+		await screen.findByRole('heading', { name: 'Refactor the adapter seam', level: 1 });
+
+		const more = screen.getByRole('button', { name: 'More run actions' });
+		more.focus();
+		await user.keyboard('{Enter}');
+
+		const menu = await screen.findByRole('menu', { name: 'More run actions' });
+		expect(more).toHaveAttribute('aria-expanded', 'true');
+		// Opening moves focus to the first real button, so the menu is usable
+		// without a pointer.
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				within(menu).getByRole('menuitem', { name: 'Launch session' })
+			)
+		);
+
+		await user.keyboard('{Escape}');
+
+		expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+		expect(more).toHaveAttribute('aria-expanded', 'false');
+		expect(document.activeElement).toBe(more);
 	});
 
 	it('exports the trail from the header and toasts the receipt', async () => {
