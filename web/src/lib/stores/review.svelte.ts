@@ -13,6 +13,11 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/** A fetched task carries `source`; a queue row never does. */
+function isFetchedTask(value: ReviewQueueItem | TaskDetail | null): value is TaskDetail {
+	return value !== null && 'source' in value;
+}
+
 export function createReviewStore(options: ReviewStoreOptions = {}) {
 	const readQueue = options.listReviews ?? listReviews;
 	const readTask = options.getTask ?? getTask;
@@ -54,13 +59,26 @@ export function createReviewStore(options: ReviewStoreOptions = {}) {
 			queue = await readQueue();
 			error = '';
 			// A selected item keeps its identity across a poll even once it has left
-			// the queue, because the operator is still reading it. A 404 turns into a
-			// readable message rather than a page that empties under them.
+			// the queue, because the operator is still reading it. When the queue
+			// drops it after a decision, the row it was showing is stale (it still
+			// says `canApprove`), so re-read the task itself and show the outcome.
+			// A 404 turns into a readable message rather than a page that empties
+			// under them.
 			if (selectedTraceId !== '' && selectedTaskId !== '') {
 				const found = items().find(
 					(item) => item.traceId === selectedTraceId && item.taskId === selectedTaskId
 				);
-				if (found) current = found;
+				if (found) {
+					current = found;
+					detailError = '';
+				} else if (!isFetchedTask(current) || current.status === 'waiting_review') {
+					try {
+						current = await readTask(selectedTraceId, selectedTaskId);
+						detailError = '';
+					} catch (cause) {
+						detailError = errorMessage(cause);
+					}
+				}
 			}
 		} catch (cause) {
 			error = errorMessage(cause);
