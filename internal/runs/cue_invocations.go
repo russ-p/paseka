@@ -151,13 +151,17 @@ func ListCueInvocations(colonyRoot, traceID string) ([]CueInvocation, error) {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if !a.InvokedAt.Equal(b.InvokedAt) {
-			return a.InvokedAt.Before(b.InvokedAt)
-		}
-		return a.InvocationID < b.InvocationID
+		return cueInvocationLess(out[i], out[j])
 	})
 	return out, nil
+}
+
+// cueInvocationLess orders invocations by invocation time, then identity.
+func cueInvocationLess(a, b CueInvocation) bool {
+	if !a.InvokedAt.Equal(b.InvokedAt) {
+		return a.InvokedAt.Before(b.InvokedAt)
+	}
+	return a.InvocationID < b.InvocationID
 }
 
 // validateTrailRecordIDs refuses ids that could escape the trail directory. The
