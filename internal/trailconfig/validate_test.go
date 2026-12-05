@@ -60,6 +60,24 @@ func TestApplyRefusesInvalidCandidateProcedure(t *testing.T) {
 			wantErr: "unknown adapter",
 		},
 		{
+			name: "missing condition script",
+			mutate: func(t *testing.T, root string) {
+				writeFile(t, root, ".paseka/bees/builder.yaml", `role: builder
+adapter: script
+command: [echo]
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/missing.sh"]
+      on_error: skip
+`)
+			},
+			wantErr: `missing.sh" is missing from the candidate snapshot`,
+		},
+		{
 			name: "removed bee for blocked task",
 			tasks: []taskledger.TaskSnapshot{{
 				TaskID: "task-1", Title: "blocked work", Bee: "ghost", Status: protocol.TaskStatusBlocked,
@@ -141,6 +159,96 @@ func TestValidateProcedureChecksEveryBeeAdapter(t *testing.T) {
 	}
 	if err := trailconfig.ValidateProcedure(root, policy, nil); err == nil || !strings.Contains(err.Error(), "unknown adapter") {
 		t.Fatalf("err = %v, want unknown adapter refusal", err)
+	}
+}
+
+func TestApplyCandidateCarriesConditionScriptIntoSnapshot(t *testing.T) {
+	root := writeColony(t, "slug: test\n")
+	setupHome(t, "test")
+	ctx := testContext(root)
+	traceID := "trace-condition-capture"
+	initial, err := trailconfig.Ensure(ctx, traceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, root, ".paseka/conditions/diff-large.sh", "#!/bin/sh\nexit 0\n")
+	writeFile(t, root, ".paseka/bees/builder.yaml", `role: builder
+adapter: script
+command: [echo]
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      on_error: skip
+`)
+	expected := initial.ConfigRevision
+	result, err := trailconfig.Apply(trailconfig.ApplyOptions{
+		Context: ctx, TraceID: traceID, Source: trailconfig.SourceColony,
+		Actor: "operator", ExpectedRevision: &expected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.ConditionWarnings) != 0 {
+		t.Fatalf("in-root condition produced findings: %v", result.ConditionWarnings)
+	}
+
+	snapshot := snapshotDirForTest(t, root, traceID, result.NewRef)
+	got, err := os.ReadFile(filepath.Join(snapshot, "tree", ".paseka", "conditions", "diff-large.sh"))
+	if err != nil {
+		t.Fatalf("candidate snapshot lost the condition script: %v", err)
+	}
+	if string(got) != "#!/bin/sh\nexit 0\n" {
+		t.Fatalf("candidate condition bytes = %q", got)
+	}
+}
+
+func TestApplyCandidateReportsConditionScriptOutsideRoot(t *testing.T) {
+	root := writeColony(t, "slug: test\n")
+	setupHome(t, "test")
+	ctx := testContext(root)
+	traceID := "trace-condition-outside"
+	initial, err := trailconfig.Ensure(ctx, traceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.sh")
+	if err := os.WriteFile(outside, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, ".paseka/bees/builder.yaml", `role: builder
+adapter: script
+command: [echo]
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "`+outside+`"]
+      on_error: skip
+`)
+	expected := initial.ConfigRevision
+	result, err := trailconfig.Apply(trailconfig.ApplyOptions{
+		Context: ctx, TraceID: traceID, Source: trailconfig.SourceColony,
+		Actor: "operator", ExpectedRevision: &expected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Change.Outcome != trailconfig.OutcomeApplied {
+		t.Fatalf("outcome = %q, want applied", result.Change.Outcome)
+	}
+	if len(result.ConditionWarnings) != 1 {
+		t.Fatalf("findings = %v, want one outside-root condition finding", result.ConditionWarnings)
+	}
+	if !strings.Contains(result.ConditionWarnings[0], "outside the configuration root") {
+		t.Fatalf("finding = %q", result.ConditionWarnings[0])
 	}
 }
 

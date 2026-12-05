@@ -24,6 +24,10 @@ type Spec struct {
 	Bees    map[string]string `yaml:"bees"`
 	Prompts map[string]string `yaml:"prompts"`
 	Cues    map[string]string `yaml:"cues,omitempty"`
+	// Conditions maps a script path, relative to `.paseka/conditions/`, to its
+	// body. Exported bees' subscription conditions must resolve to files carried
+	// here so a moved colony keeps the same rules.
+	Conditions map[string]string `yaml:"conditions,omitempty"`
 	// Skills maps a skill name to its files, keyed by slash-form path relative
 	// to the skill directory. `SKILL.md` is required; supporting files such as
 	// `scripts/` and `references/` travel with it.

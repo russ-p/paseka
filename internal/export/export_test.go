@@ -1460,8 +1460,9 @@ func TestExportConfigIncludeOmitsPrivateInputsAndReportsThem(t *testing.T) {
 
 	pasekaDir := filepath.Join(repo, ".paseka")
 	files := map[string]string{
-		".paseka/colony.yaml":        "slug: export-test\n",
-		".paseka/prompts/builder.md": "public prompt body\n",
+		".paseka/colony.yaml":              "slug: export-test\n",
+		".paseka/prompts/builder.md":       "public prompt body\n",
+		".paseka/conditions/diff-large.sh": "#!/bin/sh\nexit 0\n",
 	}
 	for rel, content := range files {
 		path := filepath.Join(repo, filepath.FromSlash(rel))
@@ -1515,6 +1516,8 @@ func TestExportConfigIncludeOmitsPrivateInputsAndReportsThem(t *testing.T) {
 		"## Configuration",
 		manifest.ActiveConfigRef,
 		"public prompt body",
+		".paseka/conditions/diff-large.sh",
+		"#!/bin/sh\nexit 0",
 		"home/skills/secret/SKILL.md",
 		"omitted: private configuration input is not exported",
 		"Export omissions",

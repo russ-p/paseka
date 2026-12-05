@@ -19,6 +19,46 @@ type ConditionDiagnosis struct {
 	Advisories []string
 }
 
+// ConditionScriptRef is one script-like command argument a condition would run.
+// Path is the argument after CONFIG_ROOT substitution; Pinned reports whether
+// it stays inside the configuration root, which is what makes it portable with
+// a snapshot, Nuc, or export.
+type ConditionScriptRef struct {
+	Argument string
+	Path     string
+	Pinned   bool
+}
+
+// ConditionScriptReferences returns the script files a condition command names.
+// It shares the same argv rendering and path heuristic doctor uses, so a
+// portability check and a doctor finding cannot disagree about which file the
+// runtime would execute. Inline commands such as ["sh", "-c", "exit 0"] produce
+// no reference.
+func ConditionScriptReferences(condition *Condition, configRoot string) ([]ConditionScriptRef, error) {
+	if condition == nil || !condition.Command.IsSet() {
+		return nil, nil
+	}
+	argv, err := condition.Command.RenderCommand(CommandVars{ConfigRoot: configRoot})
+	if err != nil || len(argv) == 0 {
+		return nil, err
+	}
+
+	seen := make(map[string]struct{})
+	var refs []ConditionScriptRef
+	for i, arg := range argv {
+		if !looksLikeConditionScript(arg, i == 0, configRoot) {
+			continue
+		}
+		if _, ok := seen[arg]; ok {
+			continue
+		}
+		seen[arg] = struct{}{}
+		path, pinned := resolveConditionScriptPath(arg, configRoot)
+		refs = append(refs, ConditionScriptRef{Argument: arg, Path: path, Pinned: pinned})
+	}
+	return refs, nil
+}
+
 // DiagnoseSubscriptionConditions checks condition-bearing subscription rules
 // that loaded successfully. Load-time defects are already errors from
 // LoadAllBeesForDiagnosis; this function reports the dangerous-but-legal cases
@@ -132,25 +172,13 @@ func publicationName(evType protocol.EventType, kind string) string {
 // like a condition script. A command such as ["sh", "-c", "exit 0"] is a
 // predicate with no script file and produces no finding.
 func diagnoseConditionScripts(prefix string, condition *Condition, configRoot string) []string {
-	if condition == nil || !condition.Command.IsSet() {
+	refs, err := ConditionScriptReferences(condition, configRoot)
+	if err != nil {
 		return nil
 	}
-	argv, err := condition.Command.RenderCommand(CommandVars{ConfigRoot: configRoot})
-	if err != nil || len(argv) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]struct{})
 	var warnings []string
-	for i, arg := range argv {
-		if !looksLikeConditionScript(arg, i == 0, configRoot) {
-			continue
-		}
-		if _, ok := seen[arg]; ok {
-			continue
-		}
-		seen[arg] = struct{}{}
-		if warning := diagnoseConditionScript(prefix, arg, configRoot); warning != "" {
+	for _, ref := range refs {
+		if warning := diagnoseConditionScript(prefix, ref.Argument, configRoot); warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}

@@ -58,6 +58,14 @@ func (d Document) Validate() error {
 			return err
 		}
 	}
+	for path, body := range d.Spec.Conditions {
+		if err := validateConditionPath(path); err != nil {
+			return err
+		}
+		if strings.TrimSpace(body) == "" {
+			return fmt.Errorf("nuc: condition %q body is empty", path)
+		}
+	}
 	for id, body := range d.Spec.Cues {
 		if err := validateCueID(id); err != nil {
 			return err

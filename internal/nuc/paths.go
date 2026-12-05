@@ -82,3 +82,21 @@ func validatePromptPath(ref string) error {
 	}
 	return nil
 }
+
+// validateConditionPath refuses an absolute condition script path or one that
+// leaves `.paseka/conditions/`. Files are carried as slash-form paths relative
+// to that directory, so import can never write outside it.
+func validateConditionPath(ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return fmt.Errorf("nuc: empty condition path")
+	}
+	if filepath.IsAbs(ref) || strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, `\`) {
+		return fmt.Errorf("nuc: absolute condition path not allowed: %q", ref)
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(ref)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
+		return fmt.Errorf("nuc: condition path must stay under conditions: %q", ref)
+	}
+	return nil
+}
