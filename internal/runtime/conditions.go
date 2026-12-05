@@ -2,8 +2,6 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,7 +227,7 @@ func (c *conditionEvaluation) record() conditionAdmission {
 		Bee:            c.reaction.Bee,
 		RuleIndex:      c.reaction.RuleIndex,
 		Command:        c.argv,
-		CommandHash:    conditionCommandHash(c.argv),
+		CommandHash:    colony.CommandHash(c.argv),
 		ConfigRef:      c.execCtx.Colony.ConfigRef,
 		ConfigRevision: c.execCtx.Colony.ConfigRevision,
 		Workspace:      c.recordedWS,
@@ -535,11 +533,6 @@ func classifyConditionExit(runErr error) (exitCode int, reason, signal string) {
 		exitCode = -1
 	}
 	return exitCode, "exit", ""
-}
-
-func conditionCommandHash(argv []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(argv, "\x00")))
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func conditionTail(s string) string {

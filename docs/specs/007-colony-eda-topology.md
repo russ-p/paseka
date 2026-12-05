@@ -127,6 +127,12 @@ Console renders from structured `bees` / `events` / `edges` JSON (not by parsing
 - Click-through from nodes is **optional** and not part of acceptance.
 - No config mutation from this view.
 
+### 9. Conditional subscribe edges
+
+A subscription rule may declare an admission `condition` ([054](./054-subscription-conditions.md)). The edge stays on the graph — the rule exists — but it is a **potential** reaction: the condition can skip it at runtime. The projection therefore sets `conditional: true` and adds a `condition` identity object with the winning rule's `ruleIndex`, a `commandHash`, and the `workspace`. The command itself is deliberately absent, because it may contain a secret; the hash and rule index are enough to find the predicate.
+
+The Mermaid view draws a conditional subscribe edge as a dotted `-.->` link labelled `conditional` and emits a legend only when such an edge exists, so an ordinary colony keeps its previous output. The Queen Console uses the same `conditional` flag for a dashed warning-toned edge and the same legend, so the picture and the CLI text agree without parsing Mermaid. This remains a configuration projection, not a runtime trace: the edge says a reaction is possible, not that it happened.
+
 ## Suggested Mermaid sketch (illustrative)
 
 ```mermaid

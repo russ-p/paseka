@@ -595,7 +595,13 @@ export function topology(overrides: Partial<Topology> = {}): Topology {
 				kind: 'subscribe',
 				from: 'INSIGHT/review.note',
 				to: 'builder',
-				dispatch: 'direct'
+				dispatch: 'direct',
+				conditional: true,
+				condition: {
+					ruleIndex: 0,
+					commandHash: 'sha256:fixture-review-relevant',
+					workspace: 'colony'
+				}
 			},
 			{
 				kind: 'invite',

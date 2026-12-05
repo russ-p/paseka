@@ -154,7 +154,13 @@
       "kind": "subscribe",
       "from": "SIGNAL/feature.requested",
       "to": "scout",
-      "dispatch": "direct"
+      "dispatch": "direct",
+      "conditional": true,
+      "condition": {
+        "ruleIndex": 0,
+        "commandHash": "sha256:8724e6bd86306f7882b7fbd553b7cee84115a6ef123d5c821b74c074ccad7bf4",
+        "workspace": "colony"
+      }
     },
     {
       "kind": "subscribe",

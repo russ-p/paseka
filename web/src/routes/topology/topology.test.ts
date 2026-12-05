@@ -72,6 +72,27 @@ describe('topology route', () => {
 		expect(graph).toHaveAccessibleName(/Mermaid below/);
 	});
 
+	it('marks a conditional subscription as a potential reaction, not a guarantee', async () => {
+		const { store } = harness();
+		render(TopologyView, { store, status: statusStore() });
+		await waitFor(() => expect(screen.getByText('Bees')).toBeInTheDocument());
+
+		// The legend comes from the same `conditional` flag the server type carries,
+		// so a colony with none of those edges gets no legend.
+		expect(document.getElementById('topology-conditional-legend')).not.toBeNull();
+		expect(screen.getByText(/runtime no-op/)).toBeInTheDocument();
+	});
+
+	it('leaves the conditional legend off a colony with no conditional edges', async () => {
+		const plain = topology();
+		plain.edges = plain.edges.filter((edge) => !edge.conditional);
+		const { store } = harness(plain);
+		render(TopologyView, { store, status: statusStore() });
+		await waitFor(() => expect(screen.getByText('Bees')).toBeInTheDocument());
+
+		expect(document.getElementById('topology-conditional-legend')).toBeNull();
+	});
+
 	it('keeps the three actions, because a graph needs them and the audit only wanted two hidden', async () => {
 		const { store } = harness();
 		render(TopologyView, { store, status: statusStore() });

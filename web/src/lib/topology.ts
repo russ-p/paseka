@@ -25,6 +25,8 @@ export interface TopologyEdgeData {
 	label: string;
 	edgeKind: 'subscribe' | 'publish' | 'invite';
 	implicit: boolean;
+	/** The rule's condition can skip the reaction, so the edge is not a guarantee. */
+	conditional: boolean;
 }
 
 export interface TopologyGraphElements {
@@ -52,6 +54,7 @@ export function topologyEdgeLabel(edge: TopologyEdge): string {
 		const parts = ['subscribe'];
 		if (edge.dispatch) parts.push(edge.dispatch);
 		if (edge.implicit) parts.push('implicit');
+		if (edge.conditional) parts.push('conditional');
 		return parts.join(' ');
 	}
 	if (edge.kind === 'publish') return 'publish';
@@ -102,7 +105,8 @@ export function topologyElements(topology: Topology): TopologyGraphElements {
 			target,
 			label: topologyEdgeLabel(edge),
 			edgeKind: edge.kind,
-			implicit: Boolean(edge.implicit)
+			implicit: Boolean(edge.implicit),
+			conditional: Boolean(edge.conditional)
 		});
 	});
 	return { nodes, edges };

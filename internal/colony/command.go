@@ -1,6 +1,8 @@
 package colony
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"unicode"
@@ -37,6 +39,15 @@ type CommandVars struct {
 	// (PASEKA_* for script, the injected credential for the LLM adapters). The
 	// fixed fields above win on a name collision.
 	Env map[string]string
+}
+
+// CommandHash is the stable identity of an argv sequence. The condition
+// decision record uses the same construction, so a topology edge and a decision
+// both identify a predicate without carrying the command text, which may contain
+// a secret.
+func CommandHash(argv []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(argv, "\x00")))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // IsSet reports whether the bee declares a custom command.

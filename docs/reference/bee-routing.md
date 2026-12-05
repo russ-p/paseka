@@ -143,6 +143,8 @@ subscribes:
 
 **Selection.** An analysis rule wins over an ordinary rule on the same Bee, and a false analysis condition does not fall back to the ordinary rule. Otherwise the first matching ordinary rule in YAML order wins and only its condition is evaluated.
 
+**Topology.** The configuration-derived graph still draws a conditional subscribe edge, but marks it `conditional` and carries the winning rule's index, command hash, and workspace so the predicate can be found without putting a command that may contain secrets into the projection. The Mermaid view uses a dotted subscribe arrow and a legend; the Queen Console styles the same edge and shows the same legend from the shared `TopologyEdge` type. A drawn conditional edge is a potential reaction, not a guarantee: the condition can turn it into a runtime no-op without changing the rest of the graph.
+
 **Trust.** Condition scripts live in committed colony configuration (recommended: `.paseka/conditions/`) and are captured into the trail's configuration snapshot. `$CONFIG_ROOT` resolves to that pinned tree, so a live edit does not change a bound trail and a proposal cannot rewrite the filter judging it. An unbound legacy trail keeps the live configuration. A condition may not be placed on `task.ready` or any other ledger-owned dispatch: a false verdict has no task state, so it is a load error.
 
 **Environment.** The condition receives the documented identity and event variables plus `PASEKA_EVENT_FILE` (full envelope JSON) and `PASEKA_EVENT_PAYLOAD_FILE` (payload JSON). Run-only variables are absent by design. Payload fields are not environment variables; use `jq` on the files.

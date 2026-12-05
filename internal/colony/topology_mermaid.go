@@ -26,8 +26,26 @@ func TopologyMermaid(topo Topology) string {
 		b.WriteString(topologyEdgeMermaid(edge))
 		b.WriteByte('\n')
 	}
+	if legend := topologyMermaidLegend(topo); legend != "" {
+		b.WriteString(legend)
+	}
 
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// topologyMermaidLegend explains the dotted subscribe style. It is emitted only
+// when the graph actually has a conditional edge, so an ordinary colony keeps
+// its previous output.
+func topologyMermaidLegend(topo Topology) string {
+	for _, edge := range topo.Edges {
+		if !edge.Conditional {
+			continue
+		}
+		return "  subgraph legend [Legend]\n" +
+			"    L_conditional[\"dotted subscribe edge: condition may skip at runtime\"]\n" +
+			"  end\n"
+	}
+	return ""
 }
 
 func beeMermaidLabel(bee TopologyBee) string {
@@ -43,6 +61,11 @@ func topologyEdgeMermaid(edge TopologyEdge) string {
 	case "subscribe":
 		from := topologyEventNodeID(edge.From)
 		to := topologyBeeNodeID(edge.To)
+		if edge.Conditional {
+			// A dotted link is the text counterpart of the dashed console edge:
+			// the subscription exists, but the condition can skip it at runtime.
+			return fmt.Sprintf("  %s -.->|%s| %s", from, label, to)
+		}
 		return fmt.Sprintf("  %s -->|%s| %s", from, label, to)
 	case "publish":
 		from := topologyBeeNodeID(edge.From)
@@ -66,6 +89,9 @@ func topologyEdgeLabel(edge TopologyEdge) string {
 		parts := []string{"subscribe", string(edge.Dispatch)}
 		if edge.Implicit {
 			parts = append(parts, "implicit")
+		}
+		if edge.Conditional {
+			parts = append(parts, "conditional")
 		}
 		return strings.Join(parts, " ")
 	case "publish":

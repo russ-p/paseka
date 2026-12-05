@@ -470,8 +470,13 @@ On **Topology** the same graph is drawn, with bees in a left column and
 event kinds wrapped beside them. Solid edges are subscriptions, dashed are
 declared publications, dotted are colony invites, and a faded edge is a
 subscription the bee never wrote down — an empty `subscribes` means any
-`task.ready` reaches it. Each contract keeps one hue, taken from the console
-theme, so the graph follows a theme switch instead of staying dark. Drag a node
+`task.ready` reaches it. A subscription whose rule declares a `condition` is
+drawn warning-toned and dashed and carries a `conditional` marker plus a legend:
+the condition can turn the edge into a runtime no-op, so the graph shows a
+potential reaction rather than a guarantee. The legend is rendered only when the
+API's shared `TopologyEdge` type marks at least one edge conditional. Each
+contract keeps one hue, taken from the console theme, so the graph follows a
+theme switch instead of staying dark. Drag a node
 to rearrange; the shape is remembered per colony, and **Reset layout** puts it
 back. The page re-reads only when you press **Refresh**, because the projection
 comes from committed config and changes when a commit lands rather than on a

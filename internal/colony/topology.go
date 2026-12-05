@@ -41,6 +41,22 @@ type TopologyEdge struct {
 	Intent   string            `json:"intent,omitempty"`
 	Match    map[string]string `json:"match,omitempty"`
 	BeeFrom  string            `json:"beeFrom,omitempty"`
+	// Conditional marks a subscribe edge whose rule declares an admission
+	// condition. The edge is still drawn, but the reaction is a potential one:
+	// the condition can turn it into a runtime no-op.
+	Conditional bool `json:"conditional,omitempty"`
+	// Condition identifies the predicate without carrying its command, which may
+	// contain a secret. It is set exactly when Conditional is true.
+	Condition *TopologyCondition `json:"condition,omitempty"`
+}
+
+// TopologyCondition is the identity of a conditional subscribe edge's
+// predicate. The declared command travels only as a hash; the edge names the
+// rule index and the workspace so an operator can find the rule that may skip.
+type TopologyCondition struct {
+	RuleIndex   int    `json:"ruleIndex"`
+	CommandHash string `json:"commandHash"`
+	Workspace   string `json:"workspace"`
 }
 
 // BuildTopology projects colony EDA wiring from committed bee YAML.
@@ -100,18 +116,27 @@ func buildTopology(colonyRoot string, bees map[string]Bee) (Topology, error) {
 				Implicit: true,
 			})
 		} else {
-			for _, sub := range bee.Subscribes {
+			for i, sub := range bee.Subscribes {
 				id, err := topologyEventIDFromRule(sub.EventRule)
 				if err != nil {
 					return Topology{}, fmt.Errorf("colony: bee %q subscribe: %w", role, err)
 				}
 				addTopologyEventFromID(eventByID, id, sub.EventRule)
-				edges = append(edges, TopologyEdge{
+				edge := TopologyEdge{
 					Kind:     "subscribe",
 					From:     id,
 					To:       role,
 					Dispatch: sub.ResolvedDispatch(),
-				})
+				}
+				if sub.Condition != nil {
+					edge.Conditional = true
+					edge.Condition = &TopologyCondition{
+						RuleIndex:   i,
+						CommandHash: CommandHash(sub.Condition.Command.Argv()),
+						Workspace:   sub.Condition.ResolvedWorkspace(),
+					}
+				}
+				edges = append(edges, edge)
 			}
 		}
 
@@ -239,9 +264,34 @@ func sortTopologyEdges(edges []TopologyEdge) []TopologyEdge {
 		if a.Intent != b.Intent {
 			return a.Intent < b.Intent
 		}
+		if a.Conditional != b.Conditional {
+			return !a.Conditional
+		}
+		if less, ok := topologyConditionLess(a.Condition, b.Condition); ok {
+			return less
+		}
 		return matchLess(a.Match, b.Match)
 	})
 	return edges
+}
+
+// topologyConditionLess orders conditional edges deterministically. It returns
+// false when the two identities are equal or only one side is conditional; the
+// match map is then the final tie-breaker.
+func topologyConditionLess(a, b *TopologyCondition) (less bool, decided bool) {
+	if a == nil || b == nil {
+		return false, false
+	}
+	if a.RuleIndex != b.RuleIndex {
+		return a.RuleIndex < b.RuleIndex, true
+	}
+	if a.CommandHash != b.CommandHash {
+		return a.CommandHash < b.CommandHash, true
+	}
+	if a.Workspace != b.Workspace {
+		return a.Workspace < b.Workspace, true
+	}
+	return false, false
 }
 
 func matchLess(a, b map[string]string) bool {

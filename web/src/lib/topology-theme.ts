@@ -154,6 +154,18 @@ export function topologyStylesheet(tokens: TopologyThemeTokens): TopologyStyleBl
 				width: 2
 			}
 		},
+		// A conditional subscription is still drawn, but its condition can turn
+		// the reaction into a no-op. Dashed and warning-toned keeps it from
+		// reading as the solid guarantee an ordinary subscribe edge is.
+		{
+			selector: 'edge[conditional = "true"]',
+			style: {
+				'line-style': 'dashed',
+				'line-color': tokens.warning,
+				'target-arrow-color': tokens.warning,
+				width: 2
+			}
+		},
 		// A bee with no declared `subscribes` still receives task.ready, which is a
 		// real rule but not one the operator wrote, so it reads quieter.
 		{ selector: 'edge[implicit = "true"]', style: { opacity: 0.65 } }

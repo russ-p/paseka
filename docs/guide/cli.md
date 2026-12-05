@@ -1125,6 +1125,8 @@ Colony configuration projections (filesystem only — no NATS).
 
 Print the colony EDA topology as a Mermaid `flowchart` derived from `.paseka/bees/*.yaml` and `.paseka/colony.yaml` `auto_invites`. Emits the same Mermaid string as Queen Console `GET /api/colony/topology` for the same colony root. Useful for docs, PRs, and offline inspection when `paseka run` is stopped.
 
+A subscription whose rule declares a `condition` is still drawn, but as a dotted `-.->` edge labelled `conditional`, with a legend that says the condition may skip the reaction at runtime. The structured projection carries `conditional: true` plus the rule index, command hash, and workspace under `condition`; it never carries the command text, which may contain a secret.
+
 | Flag | Short | Description |
 | ---- | ----- | ----------- |
 | `--path` | `-C` | Colony resolution start directory |
