@@ -446,18 +446,8 @@ func (r *Reactor) conditionDeclaredEnv(reaction colony.DirectReaction, bee colon
 		set(name, expandConditionHostRef(value, host))
 	}
 	if adapterName, err := bee.ResolveAdapter(); err == nil {
-		envName := conditionCredentialEnv(adapterName)
-		if envName != "" {
-			credential := colony.AdapterExtra(execCtx.Colony, adapterName).APIKey
-			if credential == "" {
-				// A bare context (tests, a fixture without a home adapter
-				// file) still resolves the adapter's default credential
-				// variable.
-				credential = os.Getenv(envName)
-			}
-			if credential != "" {
-				set(envName, credential)
-			}
+		if envName, credential := conditionCredential(execCtx.Colony, adapterName); envName != "" && credential != "" {
+			set(envName, credential)
 		}
 	}
 	return env
@@ -492,15 +482,35 @@ func conditionHostEnv(environ []string) map[string]string {
 	return out
 }
 
-func conditionCredentialEnv(adapterName string) string {
+// conditionCredential resolves the variable name and value of the producing
+// Bee's adapter credential. Cursor and Claude use a fixed variable; Pi names
+// its own with api_key_env, so a Pi adapter that configures none contributes
+// nothing. OpenCode has no credential mechanism and contributes nothing.
+func conditionCredential(ctx colony.Context, adapterName string) (string, string) {
 	switch adapterName {
 	case "cursor":
-		return "CURSOR_API_KEY"
+		return conditionCredentialValue("CURSOR_API_KEY", ctx.Cursor.APIKey())
 	case "claude":
-		return "ANTHROPIC_API_KEY"
+		return conditionCredentialValue("ANTHROPIC_API_KEY", ctx.Claude.APIKey())
+	case "pi":
+		envName := strings.TrimSpace(ctx.Pi.APIKeyEnv)
+		if envName == "" {
+			return "", ""
+		}
+		return conditionCredentialValue(envName, ctx.Pi.APIKey())
 	default:
-		return ""
+		return "", ""
 	}
+}
+
+// conditionCredentialValue prefers the adapter's resolved credential and falls
+// back to the host environment for a bare context (tests, a fixture without a
+// home adapter file) that still carries the adapter's default variable.
+func conditionCredentialValue(envName, credential string) (string, string) {
+	if credential == "" {
+		credential = os.Getenv(envName)
+	}
+	return envName, credential
 }
 
 func classifyConditionRun(parent, runCtx context.Context, runErr error) (exitCode int, reason, signal string) {
