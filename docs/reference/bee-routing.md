@@ -151,6 +151,16 @@ subscribes:
 
 **Inspection.** `paseka inspect conditions --trace <id>` reads the index and the per-evaluation records through one read-only projection and prints every decision with its full detail; `--json` carries the same fields the Queen Console will use. Missing or corrupt records become `[conditions/…]` diagnostics while valid decisions stay readable, and the read needs neither NATS nor a live runtime. `paseka inspect metrics` aggregates the same projection: total evaluations, `run`/`skip`/`error` counts, summed/average/max duration, and a named `all-skip` or `all-error` pattern so a predicate that admits nothing or fails every time is visible as a measurement rather than an absence. An absent store is ordinary (`coverage: absent`), not an error.
 
+**Doctor.** Load-time defects stay errors: a condition on a task dispatch, a malformed block, an unknown key, an invalid timeout, `on_error`, `workspace`, environment declaration, or `inherit_env` is the same load error the runtime would report. `paseka doctor` warns, with the Bee and rule index, when:
+
+- the condition script is missing, unreadable, or not executable;
+- the script path resolves outside the pinned configuration root (`$CONFIG_ROOT`);
+- the condition is on a mandatory `verification.failed`, `verification.success`, or `task.completed` reaction;
+- the condition is on a Bee that publishes a verification or code-proposal kind that looks like a mandatory review or commit gate;
+- a wildcard rule with no `kind` would run the predicate on every event of its type.
+
+A safe condition on an ordinary direct reaction produces no warning. In every colony that declares a condition, doctor also states that it checks only the script's location, readability, and executability — never the predicate's semantics — so a warning-free condition is not proof that the script is correct. A colony with no conditions gets no condition findings.
+
 Full YAML field reference: [bee config](../guide/bee-config.md) §12.
 
 ---

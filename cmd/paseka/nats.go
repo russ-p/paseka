@@ -73,6 +73,9 @@ func newDoctorCmd() *cobra.Command {
 			report.Warnings = append(report.Warnings, standing.Warnings...)
 			report.Warnings = append(report.Warnings, colony.DiagnoseBeeParams(bees)...)
 			report.Warnings = append(report.Warnings, colony.DiagnoseAdapterCredentials(ctxColony)...)
+			conditions := colony.DiagnoseSubscriptionConditions(ctxColony, bees)
+			report.Warnings = append(report.Warnings, conditions.Warnings...)
+			report.Advisories = append(report.Advisories, conditions.Advisories...)
 			// The ledger check runs only when the bus answered: a planned task
 			// with a broken dependency is invisible on the filesystem and is the
 			// one doctor finding that silently holds a trail's final gate shut.
