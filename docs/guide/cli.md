@@ -58,7 +58,7 @@ Non-empty **`PASEKA_PROFILE`** selects a profile when the flags are omitted (fla
 
 | Command | NATS required? |
 | ------- | -------------- |
-| `paseka init`, `bee run --no-bus`, `bee chat`, `session`, `status`, `colony topology`, `nuc`, `console`, `purge` (filesystem only), `export`, `inspect usage`, `inspect metrics`, `skills` | No |
+| `paseka init`, `bee run --no-bus`, `bee chat`, `session`, `status`, `colony topology`, `nuc`, `console`, `purge` (filesystem only), `export`, `inspect usage`, `inspect metrics`, `inspect conditions`, `skills` | No |
 | `paseka purge --bus` | Yes — requires `nats.url` and `--trace` |
 | `paseka bee run` (default) | Optional — publishes domain events when `nats.url` is configured |
 | `paseka run`, `doctor`, `replay`, `verify`, `signal`, `cue`, `proposal approve\|reject\|discard`, `energy`, `task create`, `task start`, `task retry`, `gate telegram` | Yes |
@@ -1014,9 +1014,36 @@ paseka inspect usage --since 2026-10-01 --adapter opencode --adapter cursor
 paseka inspect usage --since 2026-10-01 --purpose work --bee builder --json
 ```
 
+### `paseka inspect conditions`
+
+Project one trail's durable subscription-condition decisions from `.paseka/runs/<traceId>/conditions/`. The read merges the compact `index.ndjson` with each evaluation's `decision.json`, falls back to the index when an evaluation record is missing or corrupt, and also reads evaluation records the index does not list. It works from disk without NATS and does not require the runtime to be alive. The same projection feeds `paseka inspect metrics` and, later, the Queen Console and export.
+
+The human form prints the observation time, evaluation counts (`run`, `skip`, `error`, and `other`), duration total/average/max, coverage, an explicit `pattern` when every evaluation skipped or every evaluation errored, and one detailed block per decision: evaluation id and time, verdict and exit code, timeout/signal/truncation flags, event identity, Bee and rule index, command and hash, configuration ref/revision, workspace, applied `on_error`, stdout/stderr tails, and the execution error. Diagnostics follow the decisions.
+
+`--json` prints one `ConditionDecisions` document:
+
+- `schemaVersion`, `traceId`, `observedAt`;
+- `summary` — `total`, `run`, `skip`, `error`, `other`, `durationMs`, `averageDurationMs`, `minDurationMs`, `maxDurationMs`, and `pattern` (`all-skip` or `all-error` when every evaluation reached that verdict);
+- `decisions` — each full `ConditionDecision` record (the fields listed above, including `stdoutTail`, `stderrTail`, `timedOut`, `signaled`, `signal`, `truncated`, `onError`, and `error`);
+- `coverage` — `complete`, `partial`, `unavailable`, or `absent`;
+- `warnings` — `{group: "conditions", kind, detail}` entries.
+
+A missing decision record, a corrupt index line, a decision missing from the index, or a decision that disagrees with the index produces a warning and leaves the valid decisions readable; the command still exits zero. A trail with no condition store is ordinary and reads as `coverage: absent` with no decisions.
+
+| Flag | Short | Required | Description |
+| ---- | ----- | -------- | ----------- |
+| `--trace` | | yes | Flight trail id |
+| `--json` | | | Print the full projection document |
+| `--path` | `-C` | | Colony resolution start directory |
+
+```bash
+paseka inspect conditions --trace trace-1
+paseka inspect conditions --trace trace-1 --json | jq '.decisions[] | select(.verdict == "skip")'
+```
+
 ### `paseka inspect metrics`
 
-Project one flight trail from its retained disk evidence — no NATS. The output is a versioned `TrailMetrics` object (`schemaVersion: 1`) covering cue origin and ingresses, the entry task class, fork lineage and configuration versions, work state/stage/revision/completion, the initial honey budget and spend, tokens, run and task counts (executions, retries, verification failures, gate rejections), `byPurpose` work/closing/analysis splits, review and feedback counts, active/wall time, and explicit coverage and warnings.
+Project one flight trail from its retained disk evidence — no NATS. The output is a versioned `TrailMetrics` object (`schemaVersion: 1`) covering cue origin and ingresses, the entry task class, fork lineage and configuration versions, work state/stage/revision/completion, the initial honey budget and spend, tokens, run and task counts (executions, retries, verification failures, gate rejections), `byPurpose` work/closing/analysis splits, review and feedback counts, subscription-condition evaluation totals and durations, active/wall time, and explicit coverage and warnings.
 
 | Flag | Short | Required | Description |
 | ---- | ----- | -------- | ----------- |
@@ -1025,7 +1052,9 @@ Project one flight trail from its retained disk evidence — no NATS. The output
 | `--write` | | | Persist the projection to `.paseka/runs/<traceId>/metrics.json` |
 | `--path` | `-C` | | Colony resolution start directory |
 
-Without `--json` it prints a short table: class, cue origin and ingress attribution counts, lineage and configuration, work state plus the derived `stage` (`work`, `closing`, `gate`, `delivered`) and revision, completion identity, pending/honey-pause admission, honey budget/spent by reason, tokens, run outcomes, the purpose buckets, per-task rework rows, review/feedback counts, durations, coverage, and warnings.
+Without `--json` it prints a short table: class, cue origin and ingress attribution counts, lineage and configuration, work state plus the derived `stage` (`work`, `closing`, `gate`, `delivered`) and revision, completion identity, pending/honey-pause admission, honey budget/spent by reason, tokens, run outcomes, the purpose buckets, subscription-condition totals, per-task rework rows, review/feedback counts, durations, coverage, and warnings.
+
+The `conditions` block is the aggregate of the same projection `paseka inspect conditions` prints. It counts evaluations and the `run`/`skip`/`error` verdicts, sums their recorded durations, reports the average and maximum, and names a constant pattern: `all-skip` means every evaluation declined its reaction, and `all-error` means every evaluation failed. A predicate that always skips or always errors is therefore measurable as a pattern rather than invisible because it produced no run. The `--json` form carries the same values under `conditions` and reports `coverage.conditions` as `complete`, `partial`, `unavailable`, or `absent`; damaged records add `[conditions/…]` warnings without failing the projection.
 
 Reading and writing are separate from completion. A default read changes no files and publishes nothing; `--write` persists the same projection the invocation printed and does **not** declare work completed — only the runtime's work-completion checkpoint certifies a completion snapshot, and it writes its own immutable copy under `.paseka/runs/<traceId>/completions/<completionId>/`. A missing trail is an error; a readable partial or legacy trail returns observed values with coverage and warnings instead of claiming exact zeros. Missing historical seed evidence reads as an unknown budget rather than today's defaults, and root aggregates stay total observed activity while `byPurpose.work` is the completion baseline.
 

@@ -149,6 +149,8 @@ subscribes:
 
 **Record.** Every evaluation writes a durable decision under `.paseka/runs/<traceId>/conditions/<evaluationId>/` and appends to `conditions/index.ndjson` before the verdict is acted on. The record includes the event identity, Bee, rule index, command hash, config ref/revision, workspace, timeout, exit code, verdict, timeout/signal flags, duration, output tails, truncation, applied `on_error`, and any execution error. A skip is a local admission fact, not a bus event, so no new event kind or task status is introduced. A record write failure applies `on_error`.
 
+**Inspection.** `paseka inspect conditions --trace <id>` reads the index and the per-evaluation records through one read-only projection and prints every decision with its full detail; `--json` carries the same fields the Queen Console will use. Missing or corrupt records become `[conditions/…]` diagnostics while valid decisions stay readable, and the read needs neither NATS nor a live runtime. `paseka inspect metrics` aggregates the same projection: total evaluations, `run`/`skip`/`error` counts, summed/average/max duration, and a named `all-skip` or `all-error` pattern so a predicate that admits nothing or fails every time is visible as a measurement rather than an absence. An absent store is ordinary (`coverage: absent`), not an error.
+
 Full YAML field reference: [bee config](../guide/bee-config.md) §12.
 
 ---

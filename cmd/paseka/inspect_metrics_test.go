@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/russ-p/paseka/internal/runs"
 )
@@ -88,6 +89,86 @@ func TestInspectMetricsMissingTrailIsError(t *testing.T) {
 	err := root.Execute()
 	if err == nil || !strings.Contains(err.Error(), "trail not found") {
 		t.Fatalf("err = %v, want a missing-trail error\n%s", err, out.String())
+	}
+}
+
+func TestInspectMetricsCountsConditionDecisions(t *testing.T) {
+	repo := initInspectFixtureRepo(t)
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	writeConditionDecisionFixture(t, repo, "trace-cli", "cond-run-1", "run", 0, 10*time.Millisecond, base)
+	writeConditionDecisionFixture(t, repo, "trace-cli", "cond-run-2", "run", 0, 20*time.Millisecond, base.Add(time.Second))
+	writeConditionDecisionFixture(t, repo, "trace-cli", "cond-skip", "skip", 1, 5*time.Millisecond, base.Add(2*time.Second))
+	writeConditionDecisionFixture(t, repo, "trace-cli", "cond-error", "error", 2, 5*time.Millisecond, base.Add(3*time.Second))
+
+	out := runInspectMetrics(t, repo, "--trace", "trace-cli", "--json")
+	var printed runs.TrailMetrics
+	if err := json.Unmarshal([]byte(out), &printed); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out)
+	}
+	projection, err := runs.BuildConditionDecisions(repo, "trace-cli", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if printed.Conditions != projection.Summary {
+		t.Fatalf("metrics summary = %+v, projection summary = %+v",
+			printed.Conditions, projection.Summary)
+	}
+	if printed.Conditions.Total != 4 || printed.Conditions.Run != 2 ||
+		printed.Conditions.Skip != 1 || printed.Conditions.Error != 1 {
+		t.Fatalf("condition counts = %+v", printed.Conditions)
+	}
+	if printed.Conditions.DurationMs != 40 || printed.Conditions.AverageDurationMs != 10 ||
+		printed.Conditions.MinDurationMs != 5 || printed.Conditions.MaxDurationMs != 20 {
+		t.Fatalf("condition durations = %+v", printed.Conditions)
+	}
+	if printed.Coverage.Conditions != runs.CoverageComplete {
+		t.Fatalf("conditions coverage = %q", printed.Coverage.Conditions)
+	}
+
+	plain := runInspectMetrics(t, repo, "--trace", "trace-cli")
+	for _, want := range []string{
+		"  conditions: evaluations 4 (run 2, skip 1, error 1), duration total 40ms, average 10.0ms, max 20ms (coverage complete)\n",
+		"conditions complete",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("output missing %q:\n%s", want, plain)
+		}
+	}
+}
+
+func TestInspectMetricsMakesConstantConditionPatternVisible(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		verdict string
+		exit    int
+		pattern string
+		note    string
+	}{
+		{name: "all skip", verdict: "skip", exit: 1, pattern: runs.ConditionPatternAllSkip,
+			note: "pattern all-skip — every evaluation skipped; the rule currently admits nothing"},
+		{name: "all error", verdict: "error", exit: 2, pattern: runs.ConditionPatternAllError,
+			note: "pattern all-error — every evaluation errored; the predicate is broken"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := initInspectFixtureRepo(t)
+			base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+			writeConditionDecisionFixture(t, repo, "trace-cli", "cond-1", test.verdict, test.exit, 5*time.Millisecond, base)
+			writeConditionDecisionFixture(t, repo, "trace-cli", "cond-2", test.verdict, test.exit, 7*time.Millisecond, base.Add(time.Second))
+
+			out := runInspectMetrics(t, repo, "--trace", "trace-cli", "--json")
+			var printed runs.TrailMetrics
+			if err := json.Unmarshal([]byte(out), &printed); err != nil {
+				t.Fatalf("JSON: %v\n%s", err, out)
+			}
+			if printed.Conditions.Pattern != test.pattern {
+				t.Fatalf("pattern = %q, want %q", printed.Conditions.Pattern, test.pattern)
+			}
+
+			plain := runInspectMetrics(t, repo, "--trace", "trace-cli")
+			if !strings.Contains(plain, test.note) {
+				t.Fatalf("output missing %q:\n%s", test.note, plain)
+			}
+		})
 	}
 }
 

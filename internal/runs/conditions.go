@@ -237,32 +237,7 @@ func ListConditionDecisions(colonyRoot, traceID string) ([]ConditionDecision, er
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			return nil, fmt.Errorf("runs: parse condition index: %w", err)
 		}
-		out = append(out, ConditionDecision{
-			SchemaVersion:  entry.SchemaVersion,
-			EvaluationID:   entry.EvaluationID,
-			EvaluatedAt:    entry.EvaluatedAt,
-			TraceID:        entry.TraceID,
-			EventID:        entry.EventID,
-			EventType:      entry.EventType,
-			EventKind:      entry.EventKind,
-			EventAgentID:   entry.EventAgentID,
-			Bee:            entry.Bee,
-			RuleIndex:      entry.RuleIndex,
-			CommandHash:    entry.CommandHash,
-			ConfigRef:      entry.ConfigRef,
-			ConfigRevision: entry.ConfigRevision,
-			Workspace:      entry.Workspace,
-			TimeoutMs:      entry.TimeoutMs,
-			ExitCode:       entry.ExitCode,
-			Verdict:        entry.Verdict,
-			TimedOut:       entry.TimedOut,
-			Signaled:       entry.Signaled,
-			Signal:         entry.Signal,
-			DurationMs:     entry.DurationMs,
-			Truncated:      entry.Truncated,
-			OnError:        entry.OnError,
-			Error:          entry.Error,
-		})
+		out = append(out, conditionDecisionFromIndexEntry(entry))
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("runs: scan condition index: %w", err)

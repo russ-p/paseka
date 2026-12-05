@@ -28,6 +28,8 @@ var ReservedTraceSubdirs = map[string]struct{}{
 	CueInvocationsDirName: {},
 	// Analysis admissions are durable reaction identities, not agent runs.
 	AnalysisDirName: {},
+	// Condition decisions are admission records, not agent runs.
+	ConditionDirName: {},
 	// Skill proposal decisions are the runtime's record of what a Beekeeper
 	// decided, not a run output.
 	SkillProposalsDirName: {},
@@ -48,6 +50,7 @@ var skipTraceEventSubdirs = map[string]struct{}{
 	"fork-requests":       {},
 	CueInvocationsDirName: {},
 	AnalysisDirName:       {},
+	ConditionDirName:      {},
 	SkillProposalsDirName: {},
 	WorkCompletionDirName: {},
 }

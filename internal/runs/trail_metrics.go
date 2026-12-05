@@ -90,6 +90,10 @@ type TrailMetrics struct {
 	Honey  MetricsHoney   `json:"honey"`
 	Tokens *MetricsTokens `json:"tokens"`
 	Runs   MetricsRuns    `json:"runs"`
+	// Conditions is the aggregate of the trail's durable subscription
+	// condition decisions. An all-skip or all-error pattern is named here so a
+	// predicate that admits nothing is a visible measurement, not an absence.
+	Conditions ConditionEvaluationSummary `json:"conditions"`
 
 	// Tasks is the stable task-id ordered observation of every recorded task.
 	Tasks []MetricsTask `json:"tasks"`
@@ -372,6 +376,9 @@ type MetricsCoverage struct {
 	// Configuration reports whether the retained binding and the configuration
 	// each execution ran under are known.
 	Configuration string `json:"configuration"`
+	// Conditions reports whether the condition decision store was readable in
+	// full. Absent means the trail recorded no condition decisions.
+	Conditions string `json:"conditions"`
 }
 
 // MetricsWarning is one concrete reason a measurement is missing, unreadable,
@@ -440,6 +447,18 @@ func BuildTrailMetrics(colonyRoot, traceID string, observedAt time.Time) (TrailM
 		return TrailMetrics{}, fmt.Errorf("runs: list trail %s: %w", traceID, err)
 	}
 
+	// The condition projection is read once here and reused by the CLI, the
+	// Console, and export. Metrics only consumes its aggregate.
+	conditions, err := BuildConditionDecisions(colonyRoot, traceID, observedAt)
+	if err != nil {
+		return TrailMetrics{}, err
+	}
+	for _, warning := range conditions.Warnings {
+		m.warn(warning.Group, warning.Kind, warning.Detail)
+	}
+	m.Conditions = conditions.Summary
+	m.Coverage.Conditions = conditions.Coverage
+
 	events, readIssues, err := ReadTraceEventsReport(colonyRoot, traceID)
 	if err != nil {
 		return TrailMetrics{}, err
@@ -467,7 +486,9 @@ func BuildTrailMetrics(colonyRoot, traceID string, observedAt time.Time) (TrailM
 		workRecordPresent = true
 	}
 
-	if len(events) == 0 && runs.Retained == 0 && taskDirCount == 0 && !trailLogPresent && !workRecordPresent {
+	conditionsPresent := conditions.Coverage != CoverageAbsent || len(conditions.Decisions) > 0
+	if len(events) == 0 && runs.Retained == 0 && taskDirCount == 0 && !trailLogPresent &&
+		!workRecordPresent && !conditionsPresent {
 		if originErr != nil || !originOK {
 			if !hasRetainedCueInvocations(colonyRoot, traceID) {
 				return TrailMetrics{}, fmt.Errorf("%w: %s", ErrTrailNotFound, traceID)
