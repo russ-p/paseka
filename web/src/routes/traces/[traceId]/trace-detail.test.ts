@@ -5,8 +5,13 @@ import TraceDetail from './TraceDetail.svelte';
 import { createTraceStore, type TraceStore } from '$lib/stores/trace.svelte';
 import { createToastStore, type ToastStore } from '$lib/stores/toast.svelte';
 import { ApiError } from '$lib/api/client';
-import { artifactView, bee, eventFeedItem, session, traceDetail } from '../../../tests/fixtures';
-import type { ArtifactView, EnergyAddResult, TraceDetail as TraceDetailPayload } from '$lib/api/types';
+import { artifactView, bee, conditionDecision, conditionDecisions, eventFeedItem, session, traceDetail } from '../../../tests/fixtures';
+import type {
+	ArtifactView,
+	ConditionDecisions,
+	EnergyAddResult,
+	TraceDetail as TraceDetailPayload
+} from '$lib/api/types';
 
 /**
  * A launch navigates, and a test renderer has no router: `goto` is recorded rather
@@ -24,12 +29,14 @@ const traceId = 'trace-01a0bd6963faa14f';
 function harness(overrides: {
 	detail?: () => Promise<TraceDetailPayload>;
 	artifacts?: () => Promise<ArtifactView[]>;
+	conditions?: () => Promise<ConditionDecisions>;
 	topUpEnergy?: (traceId: string, amount: number) => Promise<EnergyAddResult>;
 	awaitingTrailMs?: number;
 } = {}) {
 	const store = createTraceStore({
 		loadTrace: overrides.detail ?? (async () => traceDetail()),
 		loadArtifacts: overrides.artifacts ?? (async () => [artifactView()]),
+		loadConditions: overrides.conditions ?? (async () => conditionDecisions()),
 		topUpEnergy: overrides.topUpEnergy,
 		pollIntervalMs: 0,
 		awaitingTrailMs: overrides.awaitingTrailMs
@@ -397,6 +404,46 @@ describe('trace detail', () => {
 		expect(within(runs).getByText(/1\.2k in · 340 out · 800 cache/)).toBeInTheDocument();
 	});
 
+	it('shows a skipped reaction with its Bee, event, rule, verdict, exit, duration, and reason', async () => {
+		renderDetail({
+			conditions: async () =>
+				conditionDecisions({
+					decisions: [
+						conditionDecision({
+							bee: 'presenter',
+							ruleIndex: 2,
+							verdict: 'skip',
+							exitCode: 1,
+							durationMs: 42,
+							eventType: 'MUTATION',
+							eventKind: 'code.proposal.isolated',
+							eventId: 'evt-proposal',
+							stderrTail: 'diff is 120 lines, below the 20000-line threshold\n'
+						})
+					]
+				})
+		});
+
+		const conditions = await section('trace-conditions');
+		const row = conditions.querySelector('[data-condition-decision="cond-skip-1"]') as HTMLElement;
+		expect(row).toHaveTextContent('presenter');
+		expect(row).toHaveTextContent('MUTATION · code.proposal.isolated · evt-proposal');
+		expect(row).toHaveTextContent('rule 2');
+		expect(row).toHaveTextContent('skip');
+		expect(row).toHaveTextContent('exit 1');
+		expect(row).toHaveTextContent('42ms');
+		expect(row).toHaveTextContent('diff is 120 lines, below the 20000-line threshold');
+		expect(within(row).getByText('skip')).toHaveClass('badge-neutral');
+	});
+
+	it('says explicitly when the trail recorded no condition decisions', async () => {
+		renderDetail({ conditions: async () => conditionDecisions() });
+
+		const conditions = await section('trace-conditions');
+		expect(within(conditions).getByText('No condition decisions recorded for this trail.')).toBeInTheDocument();
+		expect(within(conditions).getByText('none')).toBeInTheDocument();
+	});
+
 	it('keeps a paused trail\'s task statuses true, and badges skipped beside blocked', async () => {
 		renderDetail({
 			detail: async () =>
@@ -584,8 +631,11 @@ describe('trace detail', () => {
 		const runs = await section('trace-runs');
 		expect(runs.previousElementSibling).toBe(tasks);
 
+		const conditions = await section('trace-conditions');
+		expect(conditions.previousElementSibling).toBe(runs);
+
 		const worktree = await section('trace-worktree');
-		expect(worktree.previousElementSibling).toBe(runs);
+		expect(worktree.previousElementSibling).toBe(conditions);
 
 		const events = await section('trace-events');
 		expect(events.previousElementSibling).toBe(worktree);

@@ -89,6 +89,82 @@ func compactTokenCount(n int64) string {
 	return fmt.Sprintf("%dk", k)
 }
 
+// conditionReason is the script's own explanation, preferring stderr because
+// that is where a predicate normally writes why it declined. stdout is the
+// fallback so a script that explains itself on the ordinary stream is not
+// silent in the audit.
+func conditionReason(d runs.ConditionDecision) string {
+	if reason := strings.TrimSpace(d.StderrTail); reason != "" {
+		return strings.TrimRight(reason, "\r\n")
+	}
+	return strings.TrimRight(strings.TrimSpace(d.StdoutTail), "\r\n")
+}
+
+// conditionReasonLabel names which stream the reason came from, so an export
+// never implies a silent script when stdout carried the explanation.
+func conditionReasonLabel(d runs.ConditionDecision) string {
+	if strings.TrimSpace(d.StderrTail) != "" {
+		return "reason (stderr)"
+	}
+	if strings.TrimSpace(d.StdoutTail) != "" {
+		return "reason (stdout)"
+	}
+	return ""
+}
+
+func conditionFlags(d runs.ConditionDecision) string {
+	var flags []string
+	if d.TimedOut {
+		flags = append(flags, "timed out")
+	}
+	if d.Signaled {
+		signal := "signaled"
+		if strings.TrimSpace(d.Signal) != "" {
+			signal += " (" + d.Signal + ")"
+		}
+		flags = append(flags, signal)
+	}
+	if d.Truncated {
+		flags = append(flags, "output truncated")
+	}
+	return strings.Join(flags, ", ")
+}
+
+func conditionBadgeClass(verdict string) string {
+	switch strings.ToLower(strings.TrimSpace(verdict)) {
+	case "run":
+		return "ok"
+	case "skip":
+		return "warn"
+	case "error":
+		return "failed"
+	default:
+		return ""
+	}
+}
+
+func conditionPatternNote(pattern string) string {
+	switch pattern {
+	case runs.ConditionPatternAllSkip:
+		return "every evaluation skipped; the rule currently admits nothing"
+	case runs.ConditionPatternAllError:
+		return "every evaluation errored; the predicate is broken"
+	default:
+		return ""
+	}
+}
+
+func formatMilliseconds(ms int64) string {
+	return formatDuration(time.Duration(ms) * time.Millisecond)
+}
+
+func orDash(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "—"
+	}
+	return value
+}
+
 func formatWallDuration(run hiveview.RunView) string {
 	if run.FinishedAt == nil || run.StartedAt.IsZero() {
 		return ""

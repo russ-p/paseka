@@ -230,6 +230,17 @@ v1 because a comb artifact can carry model-generated text. Only the artifact
 dialog does this: exports and every other Markdown surface still show the fence
 as source, and diagrams there are out of scope for this change.
 
+A trail with subscription conditions grows a read-only **Condition decisions**
+section after its runs. It shows every recorded admission decision — the Bee,
+event, rule index, verdict, exit status, duration, workspace, applied
+`on_error`, flags, and the script's reason tail — with `skip` kept quiet and
+`error` called out. The section reads
+`GET /api/traces/<traceId>/conditions`, which serves the exact
+`ConditionDecisions` JSON `paseka inspect conditions --json` prints and reads it
+from disk, so it works without NATS; the Console never re-derives a verdict. A
+trail that recorded no decisions says so explicitly rather than showing an empty
+block, and damaged record diagnostics appear beside the valid decisions.
+
 ### Reviews
 
 Lists tasks in `waiting_review`. Final isolated gates can open a merge preview

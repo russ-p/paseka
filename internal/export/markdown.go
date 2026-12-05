@@ -7,6 +7,7 @@ import (
 
 	"github.com/russ-p/paseka/internal/adapters"
 	"github.com/russ-p/paseka/internal/hiveview"
+	"github.com/russ-p/paseka/internal/runs"
 	"github.com/russ-p/paseka/internal/taskledger"
 )
 
@@ -23,6 +24,7 @@ func RenderMarkdown(data TraceExportData) ([]byte, error) {
 	writeMarkdownOverview(&buf, data)
 	writeMarkdownTrailEvidence(&buf, data.Trace)
 	writeMarkdownTasks(&buf, data.Trace.Tasks)
+	writeMarkdownConditionDecisions(&buf, data.Conditions)
 	writeMarkdownRuns(&buf, data)
 	if data.Include.Has(IncludeSkills) {
 		writeMarkdownSkills(&buf, data.Skills)
@@ -146,6 +148,99 @@ func writeMarkdownTasks(buf *bytes.Buffer, tasks []hiveview.TaskSummaryView) {
 			line += " · pending dispatch"
 		}
 		buf.WriteString(line + "\n")
+	}
+	buf.WriteString("\n")
+}
+
+// writeMarkdownConditionDecisions renders the same projection the CLI and the
+// Console read. It is always present, with an explicit empty state, so an
+// export never leaves the reader unable to tell "no conditions" from "the
+// renderer forgot the section".
+func writeMarkdownConditionDecisions(buf *bytes.Buffer, conditions runs.ConditionDecisions) {
+	buf.WriteString("## Condition decisions\n\n")
+	if len(conditions.Decisions) == 0 {
+		if conditions.Coverage == runs.CoverageAbsent || conditions.Coverage == "" {
+			buf.WriteString("_No condition decisions recorded for this trail._\n\n")
+		} else {
+			fmt.Fprintf(buf, "_No condition decisions could be read (coverage: %s)._\n\n", conditions.Coverage)
+		}
+		writeMarkdownConditionWarnings(buf, conditions.Warnings)
+		return
+	}
+	fmt.Fprintf(buf, "- **Coverage:** %s\n", conditions.Coverage)
+	fmt.Fprintf(buf, "- **Decisions:** %d (run %d, skip %d, error %d", conditions.Summary.Total,
+		conditions.Summary.Run, conditions.Summary.Skip, conditions.Summary.Error)
+	if conditions.Summary.Other > 0 {
+		fmt.Fprintf(buf, ", other %d", conditions.Summary.Other)
+	}
+	buf.WriteString(")\n")
+	fmt.Fprintf(buf, "- **Duration:** total %s, average %.1fms, max %s\n",
+		formatMilliseconds(conditions.Summary.DurationMs), conditions.Summary.AverageDurationMs,
+		formatMilliseconds(conditions.Summary.MaxDurationMs))
+	if note := conditionPatternNote(conditions.Summary.Pattern); note != "" {
+		fmt.Fprintf(buf, "- **Pattern:** %s — %s\n", conditions.Summary.Pattern, note)
+	}
+	buf.WriteString("\n")
+	for _, decision := range conditions.Decisions {
+		writeMarkdownConditionDecision(buf, decision)
+	}
+	writeMarkdownConditionWarnings(buf, conditions.Warnings)
+}
+
+func writeMarkdownConditionDecision(buf *bytes.Buffer, d runs.ConditionDecision) {
+	fmt.Fprintf(buf, "### %s · %s\n\n", orDash(d.Bee), d.Verdict)
+	event := orDash(d.EventType)
+	if d.EventKind != "" {
+		event += " · " + d.EventKind
+	}
+	fmt.Fprintf(buf, "- **Decision:** `%s` at %s\n", d.EvaluationID, formatTime(d.EvaluatedAt))
+	fmt.Fprintf(buf, "- **Bee:** %s · rule %d\n", orDash(d.Bee), d.RuleIndex)
+	fmt.Fprintf(buf, "- **Event:** %s", event)
+	if d.EventID != "" {
+		fmt.Fprintf(buf, " · `%s`", d.EventID)
+	}
+	if d.EventAgentID != "" {
+		fmt.Fprintf(buf, " · agent `%s`", d.EventAgentID)
+	}
+	buf.WriteString("\n")
+	fmt.Fprintf(buf, "- **Verdict:** %s · exit %d · duration %s",
+		d.Verdict, d.ExitCode, formatMilliseconds(d.DurationMs))
+	if d.TimeoutMs > 0 {
+		fmt.Fprintf(buf, " · timeout %s", formatMilliseconds(d.TimeoutMs))
+	}
+	buf.WriteString("\n")
+	if flags := conditionFlags(d); flags != "" {
+		fmt.Fprintf(buf, "- **Flags:** %s\n", flags)
+	}
+	if len(d.Command) > 0 || d.CommandHash != "" {
+		fmt.Fprintf(buf, "- **Command:** `%s`", strings.Join(d.Command, " "))
+		if d.CommandHash != "" {
+			fmt.Fprintf(buf, " · hash `%s`", d.CommandHash)
+		}
+		buf.WriteString("\n")
+	}
+	fmt.Fprintf(buf, "- **Configuration:** `%s` · revision %d · workspace %s\n",
+		orDash(d.ConfigRef), d.ConfigRevision, orDash(d.Workspace))
+	if d.OnError != "" {
+		fmt.Fprintf(buf, "- **On error:** %s\n", d.OnError)
+	}
+	if d.Error != "" {
+		fmt.Fprintf(buf, "- **Execution error:** %s\n", strings.TrimSpace(d.Error))
+	}
+	if reason := conditionReason(d); reason != "" {
+		fmt.Fprintf(buf, "\n%s:\n\n", conditionReasonLabel(d))
+		writeMarkdownBodyFence(buf, reason)
+	}
+	buf.WriteString("\n")
+}
+
+func writeMarkdownConditionWarnings(buf *bytes.Buffer, warnings []runs.MetricsWarning) {
+	if len(warnings) == 0 {
+		return
+	}
+	buf.WriteString("### Condition diagnostics\n\n")
+	for _, warning := range warnings {
+		fmt.Fprintf(buf, "- [%s/%s] %s\n", warning.Group, warning.Kind, warning.Detail)
 	}
 	buf.WriteString("\n")
 }

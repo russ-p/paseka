@@ -13,6 +13,7 @@ import type {
 	CreateTaskResult,
 	Cue,
 	ColonyConfig,
+	ConditionDecisions,
 	DashboardSummary,
 	DiscardTaskRequest,
 	DiscardTaskResult,
@@ -148,6 +149,15 @@ export function traceCursor(trace: TraceSummary): string {
 
 export function getTrace(traceId: string): Promise<TraceDetail> {
 	return request<TraceDetail>(`/traces/${encodeURIComponent(traceId)}`);
+}
+
+/**
+ * The read-only condition decision projection for one trail. It is the same
+ * document `paseka inspect conditions --json` prints, served from disk, so the
+ * Console and the shell cannot disagree about a verdict, exit, or reason.
+ */
+export function getTraceConditions(traceId: string): Promise<ConditionDecisions> {
+	return request<ConditionDecisions>(`/traces/${encodeURIComponent(traceId)}/conditions`);
 }
 
 /** The whole trail collection: runnable trails and pending fork requests. */

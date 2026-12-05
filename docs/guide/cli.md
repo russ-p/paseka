@@ -1016,7 +1016,7 @@ paseka inspect usage --since 2026-10-01 --purpose work --bee builder --json
 
 ### `paseka inspect conditions`
 
-Project one trail's durable subscription-condition decisions from `.paseka/runs/<traceId>/conditions/`. The read merges the compact `index.ndjson` with each evaluation's `decision.json`, falls back to the index when an evaluation record is missing or corrupt, and also reads evaluation records the index does not list. It works from disk without NATS and does not require the runtime to be alive. The same projection feeds `paseka inspect metrics` and, later, the Queen Console and export.
+Project one trail's durable subscription-condition decisions from `.paseka/runs/<traceId>/conditions/`. The read merges the compact `index.ndjson` with each evaluation's `decision.json`, falls back to the index when an evaluation record is missing or corrupt, and also reads evaluation records the index does not list. It works from disk without NATS and does not require the runtime to be alive. The same projection feeds `paseka inspect metrics`, the Queen Console trail view through `GET /api/traces/<traceId>/conditions`, and every trace export, so the shell and the Console cannot disagree about a verdict, exit status, or reason.
 
 The human form prints the observation time, evaluation counts (`run`, `skip`, `error`, and `other`), duration total/average/max, coverage, an explicit `pattern` when every evaluation skipped or every evaluation errored, and one detailed block per decision: evaluation id and time, verdict and exit code, timeout/signal/truncation flags, event identity, Bee and rule index, command and hash, configuration ref/revision, workspace, applied `on_error`, stdout/stderr tails, and the execution error. Diagnostics follow the decisions.
 
@@ -1596,7 +1596,7 @@ deletion uses `paseka purge`; `trail drop` refuses a trail without fork lineage.
 
 ## `paseka export`
 
-Write a self-contained report for one flight trail to the current working directory. The file includes trace overview, tasks, runs (oldest first), and the full event timeline (oldest first). Use `--format html` (default) for a styled HTML page, or `--format md` for Markdown suitable for agent chats. Use `--include` to add optional analysis slices (usage, durations, committed config snapshots, agent logs, provider conversations, per-run offered and used skills) without changing the renderer.
+Write a self-contained report for one flight trail to the current working directory. The file includes trace overview, tasks, condition decisions, runs (oldest first), and the full event timeline (oldest first). Use `--format html` (default) for a styled HTML page, or `--format md` for Markdown suitable for agent chats. Use `--include` to add optional analysis slices (usage, durations, committed config snapshots, agent logs, provider conversations, per-run offered and used skills) without changing the renderer.
 
 Pass the flight trail id as a positional argument, matching `paseka replay <traceId>`. `--trace` is kept as an alternative; passing both is fine when they match, and passing two different ids is an error.
 
@@ -1617,6 +1617,8 @@ paseka export --trace <traceId> [--format html|md] [--include ...] [-C <dir>]
 **HTML** styling matches Queen Console (dark theme, JetBrains Mono from CDN with system fallbacks). Run and event summaries are rendered as Markdown inside the page; raw events are expandable JSON.
 
 **Markdown** keeps run and event summaries as-is (no HTML conversion) and puts each raw event in a fenced `json` code block.
+
+**Condition decisions** are always part of the report, in both formats. The section is the same read-only projection `paseka inspect conditions` prints: coverage, the run/skip/error counts and durations, an `all-skip` or `all-error` pattern, and one block per decision with the Bee, rule index, event identity, verdict, exit status, duration, timeout/signal/truncation flags, command and hash, configuration ref and revision, workspace, applied `on_error`, and the script's stdout/stderr reason tail. Diagnostics for damaged records follow the decisions, and a trail with no condition store says so explicitly rather than presenting an empty section. The export reads the decision store from disk, so an audit does not depend on the machine that made the decisions or on NATS.
 
 **`--include` slices** (independent of `--format`):
 

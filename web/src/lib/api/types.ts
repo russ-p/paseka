@@ -1237,6 +1237,74 @@ export interface TraceDetail extends TraceSummary {
 	lineage?: ForkLineage;
 }
 
+/** Mirrors `runs.ConditionEvaluationSummary`, the aggregate over one trail's condition verdicts. */
+export interface ConditionEvaluationSummary {
+	total: number;
+	run: number;
+	skip: number;
+	error: number;
+	other?: number;
+	durationMs: number;
+	averageDurationMs: number;
+	minDurationMs: number;
+	maxDurationMs: number;
+	/** `all-skip` or `all-error` when every evaluation reached that verdict. */
+	pattern?: string;
+}
+
+/** Mirrors `runs.ConditionDecision`, one durable subscription-condition admission decision. */
+export interface ConditionDecision {
+	schemaVersion: number;
+	evaluationId: string;
+	evaluatedAt: string;
+	traceId: string;
+	eventId?: string;
+	eventType: string;
+	eventKind?: string;
+	eventAgentId?: string;
+	bee: string;
+	ruleIndex: number;
+	command: string[];
+	commandHash: string;
+	configRef?: string;
+	configRevision?: number;
+	workspace: string;
+	timeoutMs: number;
+	exitCode: number;
+	verdict: string;
+	timedOut?: boolean;
+	signaled?: boolean;
+	signal?: string;
+	durationMs: number;
+	stdoutTail?: string;
+	stderrTail?: string;
+	truncated?: boolean;
+	onError?: string;
+	error?: string;
+}
+
+/** Mirrors `runs.MetricsWarning`, the reason a projection is partial. */
+export interface ConditionWarning {
+	group: string;
+	kind: string;
+	detail: string;
+}
+
+/**
+ * Mirrors `runs.ConditionDecisions`, the exact document
+ * `paseka inspect conditions --json` prints. The Console reads it directly rather
+ * than re-deriving verdicts, so the two surfaces cannot disagree.
+ */
+export interface ConditionDecisions {
+	schemaVersion: number;
+	traceId: string;
+	observedAt: string;
+	summary: ConditionEvaluationSummary;
+	decisions: ConditionDecision[];
+	coverage: string;
+	warnings: ConditionWarning[];
+}
+
 /** Mirrors `trailview.Collection`: runnable trails plus pending fork requests. */
 export interface TrailCollection {
 	trails: TraceSummary[];

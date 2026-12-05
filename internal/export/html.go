@@ -10,6 +10,7 @@ import (
 
 	"github.com/russ-p/paseka/internal/adapters"
 	"github.com/russ-p/paseka/internal/hiveview"
+	"github.com/russ-p/paseka/internal/runs"
 	"github.com/russ-p/paseka/internal/taskledger"
 )
 
@@ -100,6 +101,7 @@ type htmlPageData struct {
 	Tasks              []hiveview.TaskSummaryView
 	Runs               []htmlRunView
 	Events             []htmlEventView
+	Conditions         runs.ConditionDecisions
 	IncludeBees        bool
 	IncludeColony      bool
 	IncludeCues        bool
@@ -138,6 +140,7 @@ func RenderHTML(data TraceExportData) ([]byte, error) {
 		ActiveConfigRef:  data.Trace.ActiveConfigRef,
 		Evidence:         data.Trace.Evidence,
 		Tasks:            data.Trace.Tasks,
+		Conditions:       data.Conditions,
 		IncludeBees:      data.Include.Has(IncludeBees),
 		IncludeColony:    data.Include.Has(IncludeColony),
 		IncludeCues:      data.Include.Has(IncludeCues),
@@ -241,6 +244,12 @@ func RenderHTML(data TraceExportData) ([]byte, error) {
 		"lower":                 strings.ToLower,
 		"join":                  strings.Join,
 		"patchPublicationLabel": patchPublicationLabel,
+		"conditionBadgeClass":   conditionBadgeClass,
+		"conditionFlags":        conditionFlags,
+		"conditionPatternNote":  conditionPatternNote,
+		"conditionReason":       conditionReason,
+		"conditionReasonLabel":  conditionReasonLabel,
+		"formatMilliseconds":    formatMilliseconds,
 		"kindSuffix": func(kind string) string {
 			if kind == "" {
 				return ""
@@ -718,6 +727,39 @@ code { font-family: var(--mono); font-size: 0.85em; }
     </ul>
     {{ else }}
     <p class="muted">No tasks in this trace.</p>
+    {{ end }}
+  </section>
+
+  <section class="panel">
+    <h2>Condition decisions</h2>
+    {{ if .Conditions.Decisions }}
+    <p class="muted">coverage {{ .Conditions.Coverage }} · {{ .Conditions.Summary.Total }} decision(s) · run {{ .Conditions.Summary.Run }} · skip {{ .Conditions.Summary.Skip }} · error {{ .Conditions.Summary.Error }}{{ if .Conditions.Summary.Other }} · other {{ .Conditions.Summary.Other }}{{ end }} · total {{ formatMilliseconds .Conditions.Summary.DurationMs }} · average {{ printf "%.1f" .Conditions.Summary.AverageDurationMs }}ms · max {{ formatMilliseconds .Conditions.Summary.MaxDurationMs }}</p>
+    {{ if .Conditions.Summary.Pattern }}<p class="muted">pattern {{ .Conditions.Summary.Pattern }} — {{ conditionPatternNote .Conditions.Summary.Pattern }}</p>{{ end }}
+    <ul class="compact-list">
+      {{ range .Conditions.Decisions }}
+      <li class="compact-item">
+        <div class="top">
+          <span class="bee">{{ if .Bee }}{{ .Bee }}{{ else }}—{{ end }}</span>
+          <span class="badge {{ conditionBadgeClass .Verdict }}">{{ .Verdict }}</span>
+        </div>
+        <div class="id">{{ if .EventType }}{{ .EventType }}{{ else }}—{{ end }}{{ kindSuffix .EventKind }} · rule {{ .RuleIndex }}{{ if .EventID }} · event {{ .EventID }}{{ end }}{{ if .EventAgentID }} · agent {{ .EventAgentID }}{{ end }}</div>
+        <div class="muted" style="font-size:0.78rem;margin-top:0.15rem">exit {{ .ExitCode }} · duration {{ formatMilliseconds .DurationMs }}{{ if .TimeoutMs }} · timeout {{ formatMilliseconds .TimeoutMs }}{{ end }} · workspace {{ if .Workspace }}{{ .Workspace }}{{ else }}—{{ end }}{{ if .OnError }} · on_error {{ .OnError }}{{ end }}</div>
+        {{ if conditionFlags . }}<div class="muted" style="font-size:0.78rem;margin-top:0.15rem">flags {{ conditionFlags . }}</div>{{ end }}
+        {{ if .Command }}<div class="id">command {{ join .Command " " }}{{ if .CommandHash }} · hash {{ .CommandHash }}{{ end }}</div>{{ else if .CommandHash }}<div class="id">hash {{ .CommandHash }}</div>{{ end }}
+        <div class="id">config {{ if .ConfigRef }}{{ .ConfigRef }}{{ else }}—{{ end }} · revision {{ .ConfigRevision }}</div>
+        {{ if .Error }}<div class="muted" style="font-size:0.78rem;margin-top:0.15rem">execution error: {{ .Error }}</div>{{ end }}
+        {{ if conditionReason . }}<div class="muted" style="font-size:0.78rem;margin-top:0.35rem">{{ conditionReasonLabel . }}</div><pre class="timeline-raw">{{ conditionReason . }}</pre>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+    {{ else }}
+    <p class="muted">No condition decisions recorded for this trail.</p>
+    {{ end }}
+    {{ if .Conditions.Warnings }}
+    <h3>Condition diagnostics</h3>
+    <ul>
+      {{ range .Conditions.Warnings }}<li>[{{ .Group }}/{{ .Kind }}] {{ .Detail }}</li>{{ end }}
+    </ul>
     {{ end }}
   </section>
 
