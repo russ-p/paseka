@@ -256,30 +256,36 @@ func ScanRecentEvents(colonyRoot string, traceLimit, eventLimit int) ([]ScannedE
 		}
 	}
 
-	// Newest first, and total: the identity is the last key, so two events that
-	// share every other one still have a defined order and a page boundary can
-	// never fall between them.
+	// Newest first; scannedEventBefore carries the full ordering contract.
 	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].Event, out[j].Event
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.After(b.CreatedAt)
-		}
-		if a.Seq != b.Seq {
-			return a.Seq > b.Seq
-		}
-		if a.TraceID != b.TraceID {
-			return a.TraceID > b.TraceID
-		}
-		if a.AgentID != b.AgentID {
-			return a.AgentID > b.AgentID
-		}
-		return a.ID > b.ID
+		return scannedEventBefore(out[i], out[j])
 	})
 
 	if len(out) > eventLimit {
 		out = out[:eventLimit]
 	}
 	return out, nil
+}
+
+// scannedEventBefore orders the colony-wide feed's events newest first. Every
+// key down to the event identity is compared, so two events that share the
+// rest still have a defined order and a page boundary can never fall between
+// them.
+func scannedEventBefore(x, y ScannedEvent) bool {
+	a, b := x.Event, y.Event
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
+	}
+	if a.Seq != b.Seq {
+		return a.Seq > b.Seq
+	}
+	if a.TraceID != b.TraceID {
+		return a.TraceID > b.TraceID
+	}
+	if a.AgentID != b.AgentID {
+		return a.AgentID > b.AgentID
+	}
+	return a.ID > b.ID
 }
 
 // LoadTraceSummary builds a trace summary from filesystem projections.
