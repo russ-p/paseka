@@ -163,6 +163,8 @@ subscribes:
 
 A safe condition on an ordinary direct reaction produces no warning. In every colony that declares a condition, doctor also states that it checks only the script's location, readability, and executability — never the predicate's semantics — so a warning-free condition is not proof that the script is correct. A colony with no conditions gets no condition findings.
 
+**Reference example.** The acceptance fixture at [`internal/runtime/testdata/subscription-conditions/`](../../internal/runtime/testdata/subscription-conditions/) wires the first intended use: a presenter subscribes directly to isolated proposals, runs `.paseka/conditions/diff-large.sh` against the trace worktree, and takes its `MIN_DIFF_LINES` threshold from `presenter.yaml`. A small accumulated diff records a skip with no presenter run, attempt, run directory, or honey cost while the guard review still runs; a large diff records a run and dispatches the presenter. The reviewed worktree carries a decoy copy of the script, which is ignored because the command resolves from the pinned configuration tree.
+
 Full YAML field reference: [bee config](../guide/bee-config.md) §12.
 
 ---
