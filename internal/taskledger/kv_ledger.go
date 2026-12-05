@@ -127,8 +127,8 @@ func (l *KVLedger) DeferPendingDispatch(traceID string, dispatch PendingDispatch
 	}
 	added := false
 	_, err := l.mutateCAS(traceID, func(trace TraceSnapshot) (TraceSnapshot, ApplyResult, error) {
-		updated, changed := DeferPendingDispatch(trace, dispatch)
-		added = changed
+		updated, wasAdded, changed := deferPendingDispatch(trace, dispatch)
+		added = wasAdded
 		return updated, ApplyResult{Trace: updated, Changed: changed}, nil
 	})
 	return added, err

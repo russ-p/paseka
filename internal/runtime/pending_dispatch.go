@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/russ-p/paseka/internal/bus"
+	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/logging"
 	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/taskledger"
@@ -69,7 +70,7 @@ func (r *Reactor) deferTaskDispatch(ctx context.Context, traceID, taskID, beeRol
 // task lifecycle status is untouched: the reaction belongs to an event, not to
 // the task's next state. A configuration barrier hold is not energy waiting, so
 // it does not open a pause episode.
-func (r *Reactor) deferDirectDispatch(ctx context.Context, ev protocol.Event, beeRole, taskID, reason string, purpose protocol.ExecutionPurpose, analysisOf string) error {
+func (r *Reactor) deferDirectDispatch(ctx context.Context, ev protocol.Event, beeRole, taskID, reason string, purpose protocol.ExecutionPurpose, analysisOf string, condition *taskledger.PendingCondition) error {
 	dispatch := taskledger.PendingDispatch{
 		ID:            directDispatchKey(ev, beeRole),
 		Kind:          taskledger.PendingDispatchDirect,
@@ -81,6 +82,7 @@ func (r *Reactor) deferDirectDispatch(ctx context.Context, ev protocol.Event, be
 		CreatedAt:     time.Now().UTC(),
 		Purpose:       purpose,
 		AnalysisOf:    analysisOf,
+		Condition:     condition,
 	}
 	added, err := r.ledger.DeferPendingDispatch(ev.TraceID, dispatch)
 	if err != nil {
@@ -307,18 +309,27 @@ func taskPendingClosed(task taskledger.TaskSnapshot, ok bool) string {
 }
 
 // resumeDirectPendingDispatch resumes one deferred direct reaction through the
-// same dispatch path its original event used.
+// same dispatch path its original event used. Admission is re-resolved against
+// the current configuration: a Bee that no longer subscribes, or a condition
+// that declined, resolves the entry as skipped instead of leaving it active.
 func (r *Reactor) resumeDirectPendingDispatch(ctx context.Context, traceID string, item taskledger.PendingDispatch, byID map[string]protocol.Event) (bool, error) {
 	ev, ok := byID[item.SourceEventID]
 	if !ok {
 		return false, r.markPendingUnresolved(traceID, item)
+	}
+	gate, reaction, execCtx, err := r.directResumeAdmission(ctx, traceID, ev, item)
+	if err != nil {
+		return false, err
+	}
+	if !gate.Allowed {
+		return false, r.resolvePendingSkipped(traceID, item)
 	}
 	r.stampIncomingProvenance(&ev)
 	purpose, analysisOf, err := protocol.ResolveAdmissionAttribution(item.Purpose, item.AnalysisOf)
 	if err != nil {
 		return false, err
 	}
-	if err := r.dispatchDirectWithPurpose(ctx, ev, item.Bee, nil, purpose, analysisOf, nil); err != nil {
+	if err := r.dispatchDirectWithPurpose(ctx, ev, item.Bee, execCtx, purpose, analysisOf, reaction, gate.Pending); err != nil {
 		return false, err
 	}
 	// Resolve against the dispatch the event actually produces, not the stored
@@ -330,11 +341,96 @@ func (r *Reactor) resumeDirectPendingDispatch(ctx context.Context, traceID strin
 	return false, nil
 }
 
+// directResumeAdmission resolves whether a deferred direct reaction still has a
+// subscriber and a true condition. A stored verdict is authoritative and is
+// never re-evaluated; a legacy entry without one is evaluated under the current
+// pinned configuration. A missing subscription or a false verdict returns
+// Allowed=false so the caller can close the entry as skipped.
+func (r *Reactor) directResumeAdmission(ctx context.Context, traceID string, ev protocol.Event, item taskledger.PendingDispatch) (conditionAdmission, *colony.DirectReaction, *trailExecutionContext, error) {
+	execCtx, err := r.executionContext(traceID)
+	if err != nil {
+		return conditionAdmission{}, nil, nil, err
+	}
+	reaction, subscribed := execCtx.Registry.DirectReaction(ev, item.Bee)
+	if !subscribed {
+		runtimeLog.Info("pending direct dispatch skipped",
+			logging.F("trace", traceID),
+			logging.F("task", item.TaskID),
+			logging.F("bee", item.Bee),
+			logging.F("reason", "bee no longer subscribes to the source event"),
+		)
+		return conditionAdmission{Allowed: false}, nil, execCtx, nil
+	}
+	if item.Condition != nil {
+		switch item.Condition.Verdict {
+		case string(conditionVerdictRun), string(conditionVerdictSkip):
+			return conditionAdmission{
+				Allowed: item.Condition.Verdict == string(conditionVerdictRun),
+				Pending: item.Condition,
+			}, &reaction, execCtx, nil
+		}
+	}
+	if reaction.Condition == nil {
+		return conditionAdmission{Allowed: true}, &reaction, execCtx, nil
+	}
+	var bee colony.Bee
+	if execCtx.Registry != nil {
+		bee, _ = execCtx.Registry.Bee(item.Bee)
+	}
+	gate := r.evaluateCondition(ctx, ev, reaction, bee, execCtx)
+	if !gate.Allowed {
+		return gate, nil, execCtx, nil
+	}
+	return gate, &reaction, execCtx, nil
+}
+
+// resolvePendingSkipped closes a deferred direct reaction whose condition
+// declined or whose Bee no longer subscribes. It is a terminal pending-dispatch
+// outcome, distinct from consumed, abandoned, and unresolved.
+func (r *Reactor) resolvePendingSkipped(traceID string, item taskledger.PendingDispatch) error {
+	runtimeLog.Info("pending direct dispatch skipped",
+		logging.F("trace", traceID),
+		logging.F("task", item.TaskID),
+		logging.F("bee", item.Bee),
+		logging.F("reason", "condition declined the reaction"),
+	)
+	return r.ledger.ResolvePendingDispatch(traceID, item.ID, taskledger.PendingDispatchSkipped)
+}
+
+// resumeBarrierHeldDispatch resumes one direct reaction a configuration change
+// held. It applies the same stored-verdict and subscription checks as the energy
+// drain, and reports whether a dispatch actually ran.
+func (r *Reactor) resumeBarrierHeldDispatch(ctx context.Context, traceID string, item taskledger.PendingDispatch, ev protocol.Event) (bool, error) {
+	gate, reaction, execCtx, err := r.directResumeAdmission(ctx, traceID, ev, item)
+	if err != nil {
+		return false, err
+	}
+	if !gate.Allowed {
+		return false, r.resolvePendingSkipped(traceID, item)
+	}
+	if r.traceKilled(traceID) {
+		// Kill is a hard stop; its own mutation abandons the entry.
+		return false, nil
+	}
+	r.stampIncomingProvenance(&ev)
+	purpose, analysisOf, err := protocol.ResolveAdmissionAttribution(item.Purpose, item.AnalysisOf)
+	if err != nil {
+		return false, err
+	}
+	if err := r.dispatchDirectWithPurpose(ctx, ev, item.Bee, execCtx, purpose, analysisOf, reaction, gate.Pending); err != nil {
+		return false, err
+	}
+	if !r.directProcessedRecorded(directDispatchKey(ev, item.Bee)) {
+		return false, nil
+	}
+	return true, r.ledger.ResolvePendingDispatch(traceID, item.ID, taskledger.PendingDispatchConsumed)
+}
+
 // resumeBarrierHeldDispatches resumes direct chains that a pending configuration
 // change held instead of dropping. It does nothing while a change is still
 // pending: the existing admission barrier owns that decision. Once the change is
 // activated or cancelled it replays the source events and redispatches them
-// through dispatchDirect, so the now-active execution context is resolved
+// through dispatchDirectWithPurpose, so the now-active execution context is resolved
 // normally. An item is resolved only when its dispatch actually ran; a killed or
 // dropped trail therefore keeps its held work durable.
 func (r *Reactor) resumeBarrierHeldDispatches(ctx context.Context, traceID string) error {
@@ -394,21 +490,20 @@ func (r *Reactor) resumeBarrierHeldDispatches(ctx context.Context, traceID strin
 			if err := r.markPendingUnresolved(traceID, item); err != nil {
 				return err
 			}
-			continue
-		}
-		r.stampIncomingProvenance(&ev)
-		if err := r.dispatchDirect(ctx, ev, item.Bee, nil); err != nil {
-			return err
-		}
-		if !r.directProcessedRecorded(directDispatchKey(ev, item.Bee)) {
 			unresolved++
 			continue
 		}
-		if err := r.ledger.ResolvePendingDispatch(traceID, item.ID, taskledger.PendingDispatchConsumed); err != nil {
+		if _, err := r.resumeBarrierHeldDispatch(ctx, traceID, item, ev); err != nil {
 			return err
 		}
 	}
-	remaining = unresolved > 0
+	// Any entry that is still held after the pass keeps the barrier drain open;
+	// one that handed itself to the energy drain or resolved no longer does.
+	after, err := r.ledger.Snapshot(traceID)
+	if err != nil {
+		return err
+	}
+	remaining = len(barrierHeldDispatches(after)) > 0 || unresolved > 0
 	return nil
 }
 

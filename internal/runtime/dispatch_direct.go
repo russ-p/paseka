@@ -10,15 +10,9 @@ import (
 	"github.com/russ-p/paseka/internal/logging"
 	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/runs"
+	"github.com/russ-p/paseka/internal/taskledger"
 	"github.com/russ-p/paseka/internal/trailconfig"
 )
-
-// dispatchDirect handles an ordinary direct reaction. Ordinary work defaults to
-// purpose work; an explicitly attributed analysis reaction enters through
-// dispatchDirectWithPurpose and keeps its studied milestone.
-func (r *Reactor) dispatchDirect(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext) error {
-	return r.dispatchDirectWithPurpose(ctx, ev, beeRole, execCtx, protocol.PurposeWork, "", nil)
-}
 
 // dispatchReaction runs one configured direct reaction with the purpose its
 // subscription declared. A configured analysis reaction derives the studied
@@ -26,14 +20,14 @@ func (r *Reactor) dispatchDirect(ctx context.Context, ev protocol.Event, beeRole
 // milestone it fails closed instead of being recorded as unlabelled work.
 func (r *Reactor) dispatchReaction(ctx context.Context, ev protocol.Event, reaction colony.DirectReaction, execCtx *trailExecutionContext) error {
 	if reaction.Purpose != protocol.PurposeAnalysis {
-		return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeWork, "", &reaction)
+		return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeWork, "", &reaction, nil)
 	}
 	analysisOf := analysisMilestoneOf(ev)
 	if analysisOf == "" {
 		logDispatchSkip("analysis reaction has no source milestone", ev.TraceID, protocol.PayloadTaskID(ev.Payload), reaction.Bee)
 		return nil
 	}
-	return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeAnalysis, analysisOf, &reaction)
+	return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeAnalysis, analysisOf, &reaction, nil)
 }
 
 // analysisMilestoneOf returns the work-completion identity an event announces.
@@ -116,7 +110,7 @@ func analysisSummary(res *BeeRunResult) string {
 	return strings.TrimSpace(res.Result.Summary)
 }
 
-func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext, purpose protocol.ExecutionPurpose, analysisOf string, reaction *colony.DirectReaction) error {
+func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext, purpose protocol.ExecutionPurpose, analysisOf string, reaction *colony.DirectReaction, decided *taskledger.PendingCondition) error {
 	defer func() {
 		if _, err := r.tryActivateConfig(context.Background(), ev.TraceID, true); err != nil {
 			runtimeLog.Warn("activate pending configuration failed", logging.F("error", err.Error()))
@@ -164,8 +158,16 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 
 	dispatchCtx, endInflight := r.beginDirectInflight(key)
 
-	if !r.directConditionAllows(dispatchCtx, ev, reaction, execCtx, endInflight, taskID, beeRole) {
-		return nil
+	// A resumed dispatch already carries its verdict, so it must not re-run the
+	// predicate against a world that may have moved. A fresh dispatch evaluates
+	// the winning rule's condition here.
+	deferredCondition := decided
+	if reaction != nil && reaction.Condition != nil && deferredCondition == nil {
+		gate := r.directConditionAllows(dispatchCtx, ev, reaction, execCtx, endInflight, taskID, beeRole)
+		if !gate.Allowed {
+			return nil
+		}
+		deferredCondition = gate.Pending
 	}
 
 	r.noteDirectPurpose(key, purpose)
@@ -206,7 +208,7 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 	if held, err := r.directAdmissionHeld(ev, beeRole, taskID); err != nil {
 		return err
 	} else if held {
-		if err := r.deferDirectDispatch(dispatchCtx, ev, beeRole, taskID, protocol.ConfigBarrierHoldReason, purpose, analysisOf); err != nil {
+		if err := r.deferDirectDispatch(dispatchCtx, ev, beeRole, taskID, protocol.ConfigBarrierHoldReason, purpose, analysisOf, deferredCondition); err != nil {
 			return err
 		}
 		r.markBarrierHeldDeferral(ev.TraceID)
@@ -219,7 +221,7 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 		return err
 	}
 	if !ok {
-		if err := r.deferDirectDispatch(dispatchCtx, ev, beeRole, taskID, protocol.HoneyReserveExhaustedSummary, purpose, analysisOf); err != nil {
+		if err := r.deferDirectDispatch(dispatchCtx, ev, beeRole, taskID, protocol.HoneyReserveExhaustedSummary, purpose, analysisOf, deferredCondition); err != nil {
 			return err
 		}
 		logDispatchSkip("honey reserve exhausted — direct dispatch deferred", ev.TraceID, taskID, beeRole)
@@ -298,20 +300,20 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 // admission, and run-directory creation. The in-flight marker is already taken
 // so two deliveries cannot run the same predicate twice; a false verdict
 // releases it and re-runs the work-completion boundary.
-func (r *Reactor) directConditionAllows(ctx context.Context, ev protocol.Event, reaction *colony.DirectReaction, execCtx *trailExecutionContext, release func(), taskID, beeRole string) bool {
+func (r *Reactor) directConditionAllows(ctx context.Context, ev protocol.Event, reaction *colony.DirectReaction, execCtx *trailExecutionContext, release func(), taskID, beeRole string) conditionAdmission {
 	if reaction == nil || reaction.Condition == nil {
-		return true
+		return conditionAdmission{Allowed: true}
 	}
 	var bee colony.Bee
 	if execCtx.Registry != nil {
 		bee, _ = execCtx.Registry.Bee(beeRole)
 	}
-	proceed := r.evaluateCondition(ctx, ev, *reaction, bee, execCtx)
-	if proceed && !r.traceKilled(ev.TraceID) && ctx.Err() == nil {
-		return true
+	gate := r.evaluateCondition(ctx, ev, *reaction, bee, execCtx)
+	if gate.Allowed && !r.traceKilled(ev.TraceID) && ctx.Err() == nil {
+		return gate
 	}
 	release()
-	if !proceed {
+	if !gate.Allowed {
 		logDispatchSkip("condition declined the reaction", ev.TraceID, taskID, beeRole)
 	} else {
 		logDispatchSkip("trace killed during condition", ev.TraceID, taskID, beeRole)
@@ -322,7 +324,7 @@ func (r *Reactor) directConditionAllows(ctx context.Context, ev protocol.Event, 
 			logging.F("error", err.Error()),
 		)
 	}
-	return false
+	return conditionAdmission{Allowed: false}
 }
 
 // publisherBee resolves the bee role that emitted an event from its run metadata.

@@ -232,6 +232,13 @@ func DirectReactions(bees map[string]Bee, evType protocol.EventType, kind string
 	return out
 }
 
+// DirectReactionForBee picks the winning direct rule for one Bee. A configured
+// analysis rule wins over an ordinary rule; otherwise the first matching
+// ordinary rule in YAML order wins. The caller sets Bee on the result.
+func DirectReactionForBee(bee Bee, evType protocol.EventType, kind string) (DirectReaction, bool) {
+	return directReactionForBee(bee, evType, kind)
+}
+
 // directReactionForBee picks the winning direct rule for one Bee. A configured
 // analysis rule wins over an ordinary rule; otherwise the first matching
 // ordinary rule in YAML order wins.

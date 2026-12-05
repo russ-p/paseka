@@ -138,6 +138,72 @@ func TestDeferTaskPendingDispatchKeepsFirstSourceEventIdentity(t *testing.T) {
 	}
 }
 
+// A skipped pending dispatch is terminal evidence, not active work: the drain
+// and every pending count ignore it.
+func TestSkippedPendingDispatchIsTerminal(t *testing.T) {
+	trace := taskledger.TraceSnapshot{
+		PendingDispatches: []taskledger.PendingDispatch{
+			{ID: "skipped", Kind: taskledger.PendingDispatchDirect, Status: taskledger.PendingDispatchSkipped},
+			{ID: "pending", Kind: taskledger.PendingDispatchDirect, Status: taskledger.PendingDispatchPending},
+		},
+	}
+	if got := taskledger.ActivePendingCount(trace); got != 1 {
+		t.Fatalf("active pending count = %d, want 1", got)
+	}
+	active := taskledger.ActivePendingDispatches(trace)
+	if len(active) != 1 || active[0].ID != "pending" {
+		t.Fatalf("active pending = %+v, want only the pending entry", active)
+	}
+
+	updated, changed := taskledger.ResolvePendingDispatch(trace, "pending", taskledger.PendingDispatchSkipped)
+	if !changed {
+		t.Fatal("expected the active entry to become skipped")
+	}
+	if got := taskledger.ActivePendingCount(updated); got != 0 {
+		t.Fatalf("active pending count after skip = %d, want 0", got)
+	}
+}
+
+// A re-deferral moves an active entry to the reason that now owns it without
+// appending a duplicate or changing its source event.
+func TestDeferPendingDispatchRefreshesActiveOwnership(t *testing.T) {
+	trace := taskledger.TraceSnapshot{}
+	trace, added := taskledger.DeferPendingDispatch(trace, taskledger.PendingDispatch{
+		ID:            "direct",
+		Kind:          taskledger.PendingDispatchDirect,
+		Bee:           "guard",
+		SourceEventID: "event-first",
+		Reason:        "configuration change pending",
+	})
+	if !added {
+		t.Fatal("expected the first deferral to add")
+	}
+	trace, added = taskledger.DeferPendingDispatch(trace, taskledger.PendingDispatch{
+		ID:            "direct",
+		Kind:          taskledger.PendingDispatchDirect,
+		Bee:           "guard",
+		SourceEventID: "event-second",
+		Reason:        "honey reserve exhausted",
+		Condition:     &taskledger.PendingCondition{Verdict: "run", RuleIndex: 0},
+	})
+	if added {
+		t.Fatal("expected the active duplicate to stay one entry")
+	}
+	if len(trace.PendingDispatches) != 1 {
+		t.Fatalf("pending entries = %d, want 1", len(trace.PendingDispatches))
+	}
+	entry := trace.PendingDispatches[0]
+	if entry.Reason != "honey reserve exhausted" {
+		t.Fatalf("reason = %q, want the new owner", entry.Reason)
+	}
+	if entry.SourceEventID != "event-first" {
+		t.Fatalf("source event = %q, want the first kick", entry.SourceEventID)
+	}
+	if entry.Condition == nil || entry.Condition.Verdict != "run" {
+		t.Fatalf("condition = %+v, want the stored verdict", entry.Condition)
+	}
+}
+
 // Kill is the hard stop. A deferral racing the kill must not leave runnable
 // task work behind, even if the caller reached the ledger after the kill.
 func TestKilledTraceRecordsNoNewPendingTaskWork(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 	"github.com/russ-p/paseka/internal/logging"
 	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/runs"
+	"github.com/russ-p/paseka/internal/taskledger"
 	"github.com/russ-p/paseka/internal/worktree"
 )
 
@@ -37,6 +38,13 @@ const (
 	conditionVerdictSkip  conditionVerdict = "skip"
 	conditionVerdictError conditionVerdict = "error"
 )
+
+// conditionAdmission is the effective admission decision and the durable
+// evidence a deferred dispatch must carry so resume never re-runs the script.
+type conditionAdmission struct {
+	Allowed bool
+	Pending *taskledger.PendingCondition
+}
 
 // conditionEvaluation carries one predicate run from preparation to its durable
 // decision record.
@@ -73,7 +81,7 @@ type conditionEvaluation struct {
 // The passed context is the reaction's in-flight context, so a trace kill
 // cancels the predicate. A killed trace never dispatches regardless of policy;
 // the caller rechecks the trace state after this returns.
-func (r *Reactor) evaluateCondition(ctx context.Context, ev protocol.Event, reaction colony.DirectReaction, bee colony.Bee, execCtx *trailExecutionContext) bool {
+func (r *Reactor) evaluateCondition(ctx context.Context, ev protocol.Event, reaction colony.DirectReaction, bee colony.Bee, execCtx *trailExecutionContext) conditionAdmission {
 	evaluation := r.newConditionEvaluation(ev, reaction, bee, execCtx)
 	if err := evaluation.prepare(); err != nil {
 		evaluation.execErr = err.Error()
@@ -207,7 +215,7 @@ func conditionExitOutcome(exitCode int) (conditionVerdict, string) {
 	}
 }
 
-func (c *conditionEvaluation) record() bool {
+func (c *conditionEvaluation) record() conditionAdmission {
 	cond := c.reaction.Condition
 	decision := runs.ConditionDecision{
 		SchemaVersion:  runs.ConditionSchemaVersion,
@@ -238,6 +246,7 @@ func (c *conditionEvaluation) record() bool {
 		OnError:        strings.TrimSpace(cond.OnError),
 		Error:          c.execErr,
 	}
+	allowed := c.proceed()
 	if _, err := runs.WriteConditionDecision(c.reactor.colony.ColonyRoot, decision, []byte(conditionOutput(c.stdout)), []byte(conditionOutput(c.stderr))); err != nil {
 		// A verdict nobody can read must not become a silent skip.
 		runtimeLog.Warn("condition decision record failed",
@@ -245,7 +254,7 @@ func (c *conditionEvaluation) record() bool {
 			logging.F("bee", c.reaction.Bee),
 			logging.F("error", err.Error()),
 		)
-		return c.onErrorRun()
+		allowed = c.onErrorRun()
 	}
 	runtimeLog.Info("condition evaluated",
 		logging.F("trace", c.ev.TraceID),
@@ -256,7 +265,27 @@ func (c *conditionEvaluation) record() bool {
 		logging.F("workspace", c.recordedWS),
 		logging.F("evaluation", c.evaluation),
 	)
-	return c.proceed()
+	return conditionAdmission{
+		Allowed: allowed,
+		Pending: pendingCondition(decision, allowed),
+	}
+}
+
+// pendingCondition converts a decision into the durable admission evidence a
+// deferred dispatch stores. The verdict is the effective one after on_error, so
+// resume can act on it without the script or the policy.
+func pendingCondition(decision runs.ConditionDecision, allowed bool) *taskledger.PendingCondition {
+	verdict := conditionVerdictSkip
+	if allowed {
+		verdict = conditionVerdictRun
+	}
+	return &taskledger.PendingCondition{
+		Verdict:        string(verdict),
+		RuleIndex:      decision.RuleIndex,
+		CommandHash:    decision.CommandHash,
+		ConfigRef:      decision.ConfigRef,
+		ConfigRevision: decision.ConfigRevision,
+	}
 }
 
 func (c *conditionEvaluation) proceed() bool {

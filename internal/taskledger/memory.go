@@ -82,12 +82,12 @@ func (l *MemoryLedger) DeferPendingDispatch(traceID string, dispatch PendingDisp
 	if !ok {
 		trace = TraceSnapshot{TraceID: traceID, Tasks: map[string]TaskSnapshot{}}
 	}
-	updated, changed := DeferPendingDispatch(trace, dispatch)
+	updated, added, changed := deferPendingDispatch(trace, dispatch)
 	if !changed {
-		return false, nil
+		return added, nil
 	}
 	l.traces[traceID] = updated
-	return true, nil
+	return added, nil
 }
 
 // ResolvePendingDispatch closes one deferred item in the trace snapshot.

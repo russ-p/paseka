@@ -63,6 +63,24 @@ func (r *BeeRegistry) DirectReactions(ev protocol.Event) []colony.DirectReaction
 	return colony.DirectReactions(r.bees, ev.Type, kind)
 }
 
+// DirectReaction returns the winning direct rule for one Bee role, if the Bee
+// still subscribes to the event.
+func (r *BeeRegistry) DirectReaction(ev protocol.Event, role string) (colony.DirectReaction, bool) {
+	if r == nil {
+		return colony.DirectReaction{}, false
+	}
+	bee, ok := r.bees[role]
+	if !ok {
+		return colony.DirectReaction{}, false
+	}
+	reaction, ok := colony.DirectReactionForBee(bee, ev.Type, protocol.PayloadKind(ev.Payload))
+	if !ok {
+		return colony.DirectReaction{}, false
+	}
+	reaction.Bee = role
+	return reaction, true
+}
+
 // CanDispatchTaskReady reports whether a bee may run task.ready dispatches.
 func (r *BeeRegistry) CanDispatchTaskReady(role string) bool {
 	bee, ok := r.bees[role]
