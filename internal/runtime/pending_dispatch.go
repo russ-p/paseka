@@ -317,12 +317,12 @@ func (r *Reactor) resumeDirectPendingDispatch(ctx context.Context, traceID strin
 	if !ok {
 		return false, r.markPendingUnresolved(traceID, item)
 	}
-	gate, reaction, execCtx, err := r.directResumeAdmission(ctx, traceID, ev, item)
+	gate, reaction, execCtx, reason, err := r.directResumeAdmission(ctx, traceID, ev, item)
 	if err != nil {
 		return false, err
 	}
 	if !gate.Allowed {
-		return false, r.resolvePendingSkipped(traceID, item)
+		return false, r.resolvePendingSkipped(traceID, item, reason)
 	}
 	r.stampIncomingProvenance(&ev)
 	purpose, analysisOf, err := protocol.ResolveAdmissionAttribution(item.Purpose, item.AnalysisOf)
@@ -341,37 +341,46 @@ func (r *Reactor) resumeDirectPendingDispatch(ctx context.Context, traceID strin
 	return false, nil
 }
 
+// pendingSkipReasonCondition and pendingSkipReasonUnsubscribed name the two
+// causes a deferred direct reaction can become irrelevant. The resume callers
+// pass the observed cause to resolvePendingSkipped so the log names what
+// actually happened instead of assuming a condition declined.
+const (
+	pendingSkipReasonCondition    = "condition declined the reaction"
+	pendingSkipReasonUnsubscribed = "bee no longer subscribes to the source event"
+)
+
 // directResumeAdmission resolves whether a deferred direct reaction still has a
 // subscriber and a true condition. A stored verdict is authoritative and is
 // never re-evaluated; a legacy entry without one is evaluated under the current
 // pinned configuration. A missing subscription or a false verdict returns
-// Allowed=false so the caller can close the entry as skipped.
-func (r *Reactor) directResumeAdmission(ctx context.Context, traceID string, ev protocol.Event, item taskledger.PendingDispatch) (conditionAdmission, *colony.DirectReaction, *trailExecutionContext, error) {
+// Allowed=false plus the reason, so the caller can close the entry as skipped
+// with the cause it actually saw.
+func (r *Reactor) directResumeAdmission(ctx context.Context, traceID string, ev protocol.Event, item taskledger.PendingDispatch) (conditionAdmission, *colony.DirectReaction, *trailExecutionContext, string, error) {
 	execCtx, err := r.executionContext(traceID)
 	if err != nil {
-		return conditionAdmission{}, nil, nil, err
+		return conditionAdmission{}, nil, nil, "", err
 	}
 	reaction, subscribed := execCtx.Registry.DirectReaction(ev, item.Bee)
 	if !subscribed {
-		runtimeLog.Info("pending direct dispatch skipped",
-			logging.F("trace", traceID),
-			logging.F("task", item.TaskID),
-			logging.F("bee", item.Bee),
-			logging.F("reason", "bee no longer subscribes to the source event"),
-		)
-		return conditionAdmission{Allowed: false}, nil, execCtx, nil
+		return conditionAdmission{Allowed: false}, nil, execCtx, pendingSkipReasonUnsubscribed, nil
 	}
 	if item.Condition != nil {
 		switch item.Condition.Verdict {
 		case string(conditionVerdictRun), string(conditionVerdictSkip):
+			allowed := item.Condition.Verdict == string(conditionVerdictRun)
+			reason := ""
+			if !allowed {
+				reason = pendingSkipReasonCondition
+			}
 			return conditionAdmission{
-				Allowed: item.Condition.Verdict == string(conditionVerdictRun),
+				Allowed: allowed,
 				Pending: item.Condition,
-			}, &reaction, execCtx, nil
+			}, &reaction, execCtx, reason, nil
 		}
 	}
 	if reaction.Condition == nil {
-		return conditionAdmission{Allowed: true}, &reaction, execCtx, nil
+		return conditionAdmission{Allowed: true}, &reaction, execCtx, "", nil
 	}
 	var bee colony.Bee
 	if execCtx.Registry != nil {
@@ -379,20 +388,21 @@ func (r *Reactor) directResumeAdmission(ctx context.Context, traceID string, ev 
 	}
 	gate := r.evaluateCondition(ctx, ev, reaction, bee, execCtx)
 	if !gate.Allowed {
-		return gate, nil, execCtx, nil
+		return gate, nil, execCtx, pendingSkipReasonCondition, nil
 	}
-	return gate, &reaction, execCtx, nil
+	return gate, &reaction, execCtx, "", nil
 }
 
 // resolvePendingSkipped closes a deferred direct reaction whose condition
-// declined or whose Bee no longer subscribes. It is a terminal pending-dispatch
+// declined or whose Bee no longer subscribes. The caller supplies the observed
+// cause, so the record distinguishes the two. It is a terminal pending-dispatch
 // outcome, distinct from consumed, abandoned, and unresolved.
-func (r *Reactor) resolvePendingSkipped(traceID string, item taskledger.PendingDispatch) error {
+func (r *Reactor) resolvePendingSkipped(traceID string, item taskledger.PendingDispatch, reason string) error {
 	runtimeLog.Info("pending direct dispatch skipped",
 		logging.F("trace", traceID),
 		logging.F("task", item.TaskID),
 		logging.F("bee", item.Bee),
-		logging.F("reason", "condition declined the reaction"),
+		logging.F("reason", reason),
 	)
 	return r.ledger.ResolvePendingDispatch(traceID, item.ID, taskledger.PendingDispatchSkipped)
 }
@@ -401,12 +411,12 @@ func (r *Reactor) resolvePendingSkipped(traceID string, item taskledger.PendingD
 // held. It applies the same stored-verdict and subscription checks as the energy
 // drain, and reports whether a dispatch actually ran.
 func (r *Reactor) resumeBarrierHeldDispatch(ctx context.Context, traceID string, item taskledger.PendingDispatch, ev protocol.Event) (bool, error) {
-	gate, reaction, execCtx, err := r.directResumeAdmission(ctx, traceID, ev, item)
+	gate, reaction, execCtx, reason, err := r.directResumeAdmission(ctx, traceID, ev, item)
 	if err != nil {
 		return false, err
 	}
 	if !gate.Allowed {
-		return false, r.resolvePendingSkipped(traceID, item)
+		return false, r.resolvePendingSkipped(traceID, item, reason)
 	}
 	if r.traceKilled(traceID) {
 		// Kill is a hard stop; its own mutation abandons the entry.
