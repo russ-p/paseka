@@ -318,7 +318,7 @@ func (r *Reactor) resumeDirectPendingDispatch(ctx context.Context, traceID strin
 	if err != nil {
 		return false, err
 	}
-	if err := r.dispatchDirectWithPurpose(ctx, ev, item.Bee, nil, purpose, analysisOf); err != nil {
+	if err := r.dispatchDirectWithPurpose(ctx, ev, item.Bee, nil, purpose, analysisOf, nil); err != nil {
 		return false, err
 	}
 	// Resolve against the dispatch the event actually produces, not the stored

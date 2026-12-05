@@ -2,8 +2,8 @@
 
 ## Status
 
-**(Approved)**
-Approved after the design discussion on 2026-12-05. Version 1 is a direct-dispatch admission filter for optional reactions. It does not change the task ledger, does not gate mandatory reviews or commits, and does not add a workflow language.
+**(Implemented)**
+Approved after the design discussion on 2026-12-05, implemented the same day. Version 1 is a direct-dispatch admission filter for optional reactions. It does not change the task ledger, does not gate mandatory reviews or commits, and does not add a workflow language.
 
 ## Problem Statement
 

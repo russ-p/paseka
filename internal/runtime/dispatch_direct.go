@@ -17,7 +17,7 @@ import (
 // purpose work; an explicitly attributed analysis reaction enters through
 // dispatchDirectWithPurpose and keeps its studied milestone.
 func (r *Reactor) dispatchDirect(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext) error {
-	return r.dispatchDirectWithPurpose(ctx, ev, beeRole, execCtx, protocol.PurposeWork, "")
+	return r.dispatchDirectWithPurpose(ctx, ev, beeRole, execCtx, protocol.PurposeWork, "", nil)
 }
 
 // dispatchReaction runs one configured direct reaction with the purpose its
@@ -26,14 +26,14 @@ func (r *Reactor) dispatchDirect(ctx context.Context, ev protocol.Event, beeRole
 // milestone it fails closed instead of being recorded as unlabelled work.
 func (r *Reactor) dispatchReaction(ctx context.Context, ev protocol.Event, reaction colony.DirectReaction, execCtx *trailExecutionContext) error {
 	if reaction.Purpose != protocol.PurposeAnalysis {
-		return r.dispatchDirect(ctx, ev, reaction.Bee, execCtx)
+		return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeWork, "", &reaction)
 	}
 	analysisOf := analysisMilestoneOf(ev)
 	if analysisOf == "" {
 		logDispatchSkip("analysis reaction has no source milestone", ev.TraceID, protocol.PayloadTaskID(ev.Payload), reaction.Bee)
 		return nil
 	}
-	return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeAnalysis, analysisOf)
+	return r.dispatchDirectWithPurpose(ctx, ev, reaction.Bee, execCtx, protocol.PurposeAnalysis, analysisOf, &reaction)
 }
 
 // analysisMilestoneOf returns the work-completion identity an event announces.
@@ -116,7 +116,7 @@ func analysisSummary(res *BeeRunResult) string {
 	return strings.TrimSpace(res.Result.Summary)
 }
 
-func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext, purpose protocol.ExecutionPurpose, analysisOf string) error {
+func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Event, beeRole string, execCtx *trailExecutionContext, purpose protocol.ExecutionPurpose, analysisOf string, reaction *colony.DirectReaction) error {
 	defer func() {
 		if _, err := r.tryActivateConfig(context.Background(), ev.TraceID, true); err != nil {
 			runtimeLog.Warn("activate pending configuration failed", logging.F("error", err.Error()))
@@ -163,6 +163,11 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 	r.mu.Unlock()
 
 	dispatchCtx, endInflight := r.beginDirectInflight(key)
+
+	if !r.directConditionAllows(dispatchCtx, ev, reaction, execCtx, endInflight, taskID, beeRole) {
+		return nil
+	}
+
 	r.noteDirectPurpose(key, purpose)
 	defer func() {
 		endInflight()
@@ -285,6 +290,39 @@ func (r *Reactor) dispatchDirectWithPurpose(ctx context.Context, ev protocol.Eve
 		}
 	}
 	return nil
+}
+
+// directConditionAllows evaluates the winning rule's condition. The condition
+// runs after self-publish and duplicate suppression but before the purpose is
+// noted, analysis admission, the configuration barrier, honey, attempt
+// admission, and run-directory creation. The in-flight marker is already taken
+// so two deliveries cannot run the same predicate twice; a false verdict
+// releases it and re-runs the work-completion boundary.
+func (r *Reactor) directConditionAllows(ctx context.Context, ev protocol.Event, reaction *colony.DirectReaction, execCtx *trailExecutionContext, release func(), taskID, beeRole string) bool {
+	if reaction == nil || reaction.Condition == nil {
+		return true
+	}
+	var bee colony.Bee
+	if execCtx.Registry != nil {
+		bee, _ = execCtx.Registry.Bee(beeRole)
+	}
+	proceed := r.evaluateCondition(ctx, ev, *reaction, bee, execCtx)
+	if proceed && !r.traceKilled(ev.TraceID) && ctx.Err() == nil {
+		return true
+	}
+	release()
+	if !proceed {
+		logDispatchSkip("condition declined the reaction", ev.TraceID, taskID, beeRole)
+	} else {
+		logDispatchSkip("trace killed during condition", ev.TraceID, taskID, beeRole)
+	}
+	if err := r.maybeCompleteWork(context.Background(), ev.TraceID); err != nil {
+		runtimeLog.Warn("work completion check failed",
+			logging.F("trace", ev.TraceID),
+			logging.F("error", err.Error()),
+		)
+	}
+	return false
 }
 
 // publisherBee resolves the bee role that emitted an event from its run metadata.

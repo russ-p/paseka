@@ -1146,6 +1146,12 @@ func collectSources(ctx colony.Context) ([]sourceFile, error) {
 	if err := addTree(".paseka/cues", colony.PasekaPath(root, "cues"), yamlFile); err != nil {
 		return nil, err
 	}
+	// Condition scripts are trusted colony code, resolved from the pinned tree
+	// rather than the worktree under review. Capturing them here is what keeps
+	// a bound trail's filters immutable.
+	if err := addTree(".paseka/conditions", colony.PasekaPath(root, "conditions"), nil); err != nil {
+		return nil, err
+	}
 	if err := addTree(".paseka/skills", colony.PasekaPath(root, "skills"), nil); err != nil {
 		return nil, err
 	}

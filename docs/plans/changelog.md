@@ -2,6 +2,18 @@
 
 Shipped features worth calling out. Design records live under `docs/specs/` in the repo (not published on the docs site) — see [Specs index](specs-index.md).
 
+## 2026-12 — Subscription conditions filter direct Bee reactions
+
+A direct `subscribes` rule can now declare a `condition` block. When the rule wins, the runtime runs a trusted command and reads its exit status: `0` runs the reaction, `1` acknowledges the event as a deliberate no-op, and `2` or above, a signal, a timeout, or a command that cannot start is an error governed by the required `on_error: run|skip`. A skip spends no honey, opens no attempt or run directory, consumes no analysis admission, and leaves every other subscriber to react normally.
+
+- **Cheap optional reactions.** A presenter or other optional Bee can use `git`, `jq`, and the colony's own tools to decide whether an event is worth a run, without a gatekeeper Bee, a second signal, or a model turn.
+- **Pinned and read-only.** `$CONFIG_ROOT` resolves from the trail's configuration snapshot (`.paseka/conditions/` is captured), so a live edit or the proposal under review cannot rewrite the filter. `workspace: trace` reads the trace worktree but never creates it.
+- **Bounded and visible.** The default timeout is `10s` (maximum `2m`), output is capped at 64 KiB per stream, and every evaluation writes a decision record under `.paseka/runs/<traceId>/conditions/` with the event, Bee, rule index, command hash, config version, workspace, exit status, verdict, duration, and output tails.
+- **Direct-only.** A condition on `task.ready` or any ledger-owned dispatch fails load; an analysis rule may carry one and is evaluated before its admission identity is written. Colonies without conditions keep their existing routing, and no new bus event kind or task status is introduced.
+
+- Spec: [054-subscription-conditions](../specs/054-subscription-conditions.md)
+- Canonical: [Bee routing](../reference/bee-routing.md#21-subscription-conditions), [Bee config](../guide/bee-config.md#12-subscription-conditions)
+
 ## 2026-11 — Mermaid diagrams in Queen Console artifact previews
 
 A Markdown artifact in the Queen Console can now draw its Mermaid fences. The server still sends the goldmark HTML; the artifact dialog hydrates each `language-mermaid` block in the browser with Pele, keeps the fenced source behind a folded **Mermaid source** disclosure, and themes the SVG from the active DaisyUI tokens so a theme switch repaints it in place.

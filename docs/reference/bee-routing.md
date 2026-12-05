@@ -82,6 +82,7 @@ publishes:
 | `kind` | `payload.kind` inside the event JSON (optional wildcard when omitted) |
 | `dispatch` | `task` — capability for task-ledger dispatches; `direct` — reactor runs this bee when the event arrives |
 | `purpose` | Optional admission purpose for the reaction. Only `analysis` may be configured, and only on a direct `SIGNAL/trail.work.completed` rule; it records the milestone as `analysisOf`. Work is the default and closing is runtime-owned. |
+| `condition` | Optional admission predicate on a direct rule. See §2.1. |
 
 If `dispatch` is omitted:
 
@@ -108,6 +109,47 @@ subscribes:
 The runtime admits the run with purpose `analysis` and `analysisOf` set to the milestone's `completionId`. The run executes at the colony (or fork) root, not the removable delivery worktree, and reads the retained checkpoint/result/metrics evidence. Its tasks, runs, sessions, and emitted events keep the analysis attribution, so they stay out of `byPurpose.work` and never reopen the work revision, hold completion, or block merge/PR publication.
 
 Dispatch is deduplicated by source milestone and reaction identity in `.paseka/runs/<traceId>/analysis/`, including after a reactor restart. A failed analysis is recorded as an analysis failure; retrying it is an explicit operator action (`paseka bee run|chat --purpose analysis --analysis-of <completionId>`), not an automatic redelivery. Accepting substantive findings is ordinary work admission: plan a work task, which reopens the episode and can produce a later completion.
+
+### 2.1 Subscription conditions
+
+A **direct** rule may declare an optional `condition`. It is a pure admission filter, not a workflow step: when the rule wins, the runtime runs a trusted command and reads its exit status.
+
+```yaml
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      timeout: 10s
+      on_error: run
+      workspace: trace
+      env:
+        MIN_DIFF_LINES: "20000"
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `command` | Required string or argv. `$CONFIG_ROOT` and the fixed command variables are substituted. |
+| `timeout` | Optional duration; default `10s`, maximum `2m`, positive. |
+| `on_error` | Required `run` or `skip`. There is no `fail` mode in v1. |
+| `workspace` | `colony` (default; colony or fork root plus sector) or `trace` (trace worktree plus sector, never created). |
+| `env` | Optional literals or `$HOST_VAR` references. |
+| `inherit_env` | `none` (default) or `bee`; only `bee` receives the producing Bee's declared `params.env` and adapter credential. |
+
+**Verdicts.** Exit `0` runs the reaction. Exit `1` acknowledges the event as a deliberate no-op: no honey, no attempt, no run directory, no analysis admission, and every other subscriber still reacts. Exit `2` or above, a signal, a timeout, and a command that cannot start are errors governed by `on_error`.
+
+**Order.** Evaluation happens after the trace-kill check, payload parsing, self-publish suppression, and duplicate/in-flight detection, and before the dispatch purpose is noted, analysis admission, the configuration barrier, the honey gate, attempt admission, and run-directory creation. The in-flight marker is taken first, so two deliveries cannot run the predicate twice; a false verdict releases it and re-runs completion. A trace killed during evaluation cancels the process and never dispatches, regardless of `on_error`.
+
+**Selection.** An analysis rule wins over an ordinary rule on the same Bee, and a false analysis condition does not fall back to the ordinary rule. Otherwise the first matching ordinary rule in YAML order wins and only its condition is evaluated.
+
+**Trust.** Condition scripts live in committed colony configuration (recommended: `.paseka/conditions/`) and are captured into the trail's configuration snapshot. `$CONFIG_ROOT` resolves to that pinned tree, so a live edit does not change a bound trail and a proposal cannot rewrite the filter judging it. An unbound legacy trail keeps the live configuration. A condition may not be placed on `task.ready` or any other ledger-owned dispatch: a false verdict has no task state, so it is a load error.
+
+**Environment.** The condition receives the documented identity and event variables plus `PASEKA_EVENT_FILE` (full envelope JSON) and `PASEKA_EVENT_PAYLOAD_FILE` (payload JSON). Run-only variables are absent by design. Payload fields are not environment variables; use `jq` on the files.
+
+**Record.** Every evaluation writes a durable decision under `.paseka/runs/<traceId>/conditions/<evaluationId>/` and appends to `conditions/index.ndjson` before the verdict is acted on. The record includes the event identity, Bee, rule index, command hash, config ref/revision, workspace, timeout, exit code, verdict, timeout/signal flags, duration, output tails, truncation, applied `on_error`, and any execution error. A skip is a local admission fact, not a bus event, so no new event kind or task status is introduced. A record write failure applies `on_error`.
+
+Full YAML field reference: [bee config](../guide/bee-config.md) §12.
 
 ---
 
