@@ -52,6 +52,12 @@ describe('topologyEdgeLabel', () => {
 		expect(topologyEdgeLabel({ kind: 'subscribe', from: 'a', to: 'b' })).toBe('subscribe');
 		expect(topologyEdgeLabel({ kind: 'invite', from: 'a', to: 'b' })).toBe('invite');
 	});
+
+	it('says a conditional subscription may skip, so the edge is not a guarantee', () => {
+		expect(
+			topologyEdgeLabel({ kind: 'subscribe', from: 'a', to: 'b', dispatch: 'direct', conditional: true })
+		).toBe('subscribe direct conditional');
+	});
 });
 
 describe('topologyElements', () => {
@@ -92,6 +98,24 @@ describe('topologyElements', () => {
 		expect(edges.find((edge) => edge.target === 'bee:builder')?.implicit).toBe(false);
 	});
 
+	it('carries the conditional marker from the API type, so the style can differ', () => {
+		const { edges } = topologyElements(topology());
+
+		const conditional = edges.find((edge) => edge.label.includes('conditional'));
+		expect(conditional).toMatchObject({ target: 'bee:builder', conditional: true });
+		expect(edges.find((edge) => edge.target === 'bee:scout')?.conditional).toBe(false);
+	});
+
+	it('leaves an ordinary subscribe edge unmarked', () => {
+		const { edges } = topologyElements(
+			topology({
+				edges: [{ kind: 'subscribe', from: 'SIGNAL/task.ready', to: 'scout', dispatch: 'direct' }]
+			})
+		);
+
+		expect(edges[0]).toMatchObject({ label: 'subscribe direct', conditional: false });
+	});
+
 	it('drops an invite with no target instead of drawing an edge to nowhere', () => {
 		// An invite that chains off another bee's output has no destination of its own.
 		const { edges } = topologyElements(
@@ -121,9 +145,33 @@ describe('topologyElements', () => {
 
 describe('bipartite ordering', () => {
 	const edges = [
-		{ id: 'e0', source: 'event:a', target: 'bee:x', label: '', edgeKind: 'subscribe' as const, implicit: false },
-		{ id: 'e1', source: 'event:b', target: 'bee:y', label: '', edgeKind: 'subscribe' as const, implicit: false },
-		{ id: 'e2', source: 'event:c', target: 'bee:x', label: '', edgeKind: 'subscribe' as const, implicit: false }
+		{
+			id: 'e0',
+			source: 'event:a',
+			target: 'bee:x',
+			label: '',
+			edgeKind: 'subscribe' as const,
+			implicit: false,
+			conditional: false
+		},
+		{
+			id: 'e1',
+			source: 'event:b',
+			target: 'bee:y',
+			label: '',
+			edgeKind: 'subscribe' as const,
+			implicit: false,
+			conditional: false
+		},
+		{
+			id: 'e2',
+			source: 'event:c',
+			target: 'bee:x',
+			label: '',
+			edgeKind: 'subscribe' as const,
+			implicit: false,
+			conditional: false
+		}
 	];
 
 	it('finds the nodes on the other side of an edge', () => {
@@ -153,7 +201,8 @@ describe('bipartite ordering', () => {
 				target: 'bee:y',
 				label: '',
 				edgeKind: 'subscribe' as const,
-				implicit: false
+				implicit: false,
+				conditional: false
 			}
 		];
 		const otherIndex = new Map([['bee:y', 1]]);
@@ -313,6 +362,15 @@ describe('topologyStylesheet', () => {
 		expect(styleFor('edge[edgeKind = "publish"]')?.['line-style']).toBe('dashed');
 		expect(styleFor('edge[edgeKind = "invite"]')?.['line-style']).toBe('dotted');
 		expect(styleFor('edge[implicit = "true"]')?.opacity).toBe(0.65);
+	});
+
+	it('styles a conditional subscription differently, because it may not fire', () => {
+		const sheet = topologyStylesheet(tokens);
+		const conditional = sheet.find((block) => block.selector === 'edge[conditional = "true"]')?.style;
+
+		expect(conditional?.['line-style']).toBe('dashed');
+		expect(conditional?.['line-color']).toBe(tokens.warning);
+		expect(conditional?.['target-arrow-color']).toBe(tokens.warning);
 	});
 
 	it('colours everything from tokens, so a theme switch reaches the canvas', () => {

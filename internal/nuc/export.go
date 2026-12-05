@@ -82,6 +82,14 @@ func ExportFromColony(opts ExportOptions) (Document, error) {
 		}
 	}
 
+	conditionFiles, err := exportConditions(opts.ColonyRoot, roles, allBees)
+	if err != nil {
+		return Document{}, err
+	}
+	if len(conditionFiles) > 0 {
+		doc.Spec.Conditions = conditionFiles
+	}
+
 	skillFiles, err := exportSkills(opts.ColonyRoot, manifest, allBees, roles, opts.Skills)
 	if err != nil {
 		return Document{}, err
@@ -242,6 +250,70 @@ func exportPrompts(colonyRoot string, promptPaths map[string]struct{}, out map[s
 		out[ref] = string(data)
 	}
 	return nil
+}
+
+// exportConditions packs every condition script the exported bees' subscription
+// rules name. A script outside the colony root or outside `.paseka/conditions/`
+// refuses the export instead of producing a pack whose rule would not travel: a
+// subscription must never be imported against a script the pack does not carry.
+func exportConditions(colonyRoot string, roles []string, bees map[string]colony.Bee) (map[string]string, error) {
+	conditionsDir := colony.PasekaPath(colonyRoot, "conditions")
+	out := make(map[string]string)
+	for _, role := range roles {
+		bee := bees[role]
+		for i, sub := range bee.Subscribes {
+			if sub.Condition == nil {
+				continue
+			}
+			refs, err := colony.ConditionScriptReferences(sub.Condition, colonyRoot)
+			if err != nil {
+				return nil, fmt.Errorf("nuc: bee %q subscribes[%d]: condition: %w", role, i, err)
+			}
+			for _, ref := range refs {
+				rel, err := conditionScriptRel(conditionsDir, ref)
+				if err != nil {
+					return nil, fmt.Errorf("nuc: bee %q subscribes[%d]: %w", role, i, err)
+				}
+				if _, ok := out[rel]; ok {
+					continue
+				}
+				info, err := os.Stat(ref.Path)
+				if err != nil {
+					return nil, fmt.Errorf("nuc: read condition script %q: %w", ref.Argument, err)
+				}
+				if !info.Mode().IsRegular() {
+					return nil, fmt.Errorf("nuc: condition script %q is not a regular file", ref.Argument)
+				}
+				data, err := os.ReadFile(ref.Path)
+				if err != nil {
+					return nil, fmt.Errorf("nuc: read condition script %q: %w", ref.Argument, err)
+				}
+				out[rel] = string(data)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// conditionScriptRel maps one resolved reference to the pack's conditions key.
+// Only files under `.paseka/conditions/` are portable in a Nuc; an outside path
+// is named rather than silently dropped.
+func conditionScriptRel(conditionsDir string, ref colony.ConditionScriptRef) (string, error) {
+	if !ref.Pinned {
+		return "", fmt.Errorf("condition script %q resolves outside the colony root; put it under .paseka/conditions", ref.Argument)
+	}
+	rel, err := filepath.Rel(conditionsDir, filepath.Clean(ref.Path))
+	if err != nil {
+		return "", fmt.Errorf("condition script %q cannot be placed under .paseka/conditions: %w", ref.Argument, err)
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("condition script %q is outside .paseka/conditions and cannot travel in a nuc", ref.Argument)
+	}
+	return rel, nil
 }
 
 // exportSkills packs every skill the exported roles resolve to, plus any named

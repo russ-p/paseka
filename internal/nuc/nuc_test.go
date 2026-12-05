@@ -3,10 +3,12 @@ package nuc_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/nuc"
 	"github.com/russ-p/paseka/internal/skills"
 )
@@ -59,6 +61,112 @@ func TestRoundTripExportImport(t *testing.T) {
 		if string(got) != wantBody {
 			t.Fatalf("cue %q mismatch:\nwant:\n%s\ngot:\n%s", id, wantBody, got)
 		}
+	}
+}
+
+func TestConditionScriptsRoundTripThroughNuc(t *testing.T) {
+	src := setupNucFixture(t)
+	scriptBody := "#!/bin/sh\nexit 0\n"
+	scriptPath := filepath.Join(src, ".paseka", "conditions", "diff-large.sh")
+	mustWrite(t, scriptPath, scriptBody)
+	if err := os.Chmod(scriptPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(src, ".paseka", "bees", "presenter.yaml"), `role: presenter
+adapter: script
+command: [echo]
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      on_error: skip
+`)
+
+	doc, err := nuc.ExportFromColony(nuc.ExportOptions{
+		ColonyRoot: src,
+		Name:       "conditions",
+		Bees:       []string{"presenter"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Spec.Conditions["diff-large.sh"]; got != scriptBody {
+		t.Fatalf("exported condition = %q, want %q; all=%v", got, scriptBody, doc.Spec.Conditions)
+	}
+
+	importRoot := t.TempDir()
+	writeMinimalColony(t, importRoot)
+	if _, err := nuc.Import(doc, nuc.ImportOptions{ColonyRoot: importRoot}); err != nil {
+		t.Fatal(err)
+	}
+
+	imported := filepath.Join(importRoot, ".paseka", "conditions", "diff-large.sh")
+	if got, err := os.ReadFile(imported); err != nil {
+		t.Fatalf("imported condition script: %v", err)
+	} else if string(got) != scriptBody {
+		t.Fatalf("imported condition = %q, want %q", got, scriptBody)
+	}
+	info, err := os.Stat(imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("imported condition script is not executable: %v", info.Mode())
+	}
+
+	bee, _, err := colony.LoadBee(importRoot, "presenter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bee.Subscribes) != 1 || bee.Subscribes[0].Condition == nil {
+		t.Fatalf("imported bee lost its condition: %+v", bee.Subscribes)
+	}
+	argv, err := bee.Subscribes[0].Condition.Command.RenderCommand(colony.CommandVars{ConfigRoot: importRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("imported condition did not evaluate: %v: %s", err, out)
+	}
+}
+
+func TestImportRefusesConditionScriptMissingFromPack(t *testing.T) {
+	importRoot := t.TempDir()
+	writeMinimalColony(t, importRoot)
+	doc := nuc.Document{
+		APIVersion: nuc.APIVersion,
+		Kind:       nuc.Kind,
+		Metadata:   nuc.Metadata{Name: "broken-condition"},
+		Spec: nuc.Spec{
+			Bees: map[string]string{
+				"presenter": `role: presenter
+adapter: script
+command: [echo]
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/missing.sh"]
+      on_error: skip
+`,
+			},
+		},
+	}
+
+	_, err := nuc.Import(doc, nuc.ImportOptions{ColonyRoot: importRoot})
+	if err == nil || !strings.Contains(err.Error(), "missing from spec.conditions") {
+		t.Fatalf("err = %v, want a missing condition script refusal", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(importRoot, ".paseka", "bees", "presenter.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused pack wrote the bee: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(importRoot, ".paseka", "conditions", "missing.sh")); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused pack invented the condition script: %v", statErr)
 	}
 }
 

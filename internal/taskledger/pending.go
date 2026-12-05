@@ -97,9 +97,19 @@ func dropStalePendingReady(trace TraceSnapshot) (TraceSnapshot, bool) {
 // DeferPendingDispatch appends deferred work unless the same id is still pending.
 // A killed trail records no new pending work: kill is the hard stop, so a
 // deferral racing the kill must not leave runnable work behind.
+//
+// A duplicate active entry keeps its identity and source event, but refreshes
+// the fields that decide where it waits: a barrier hold that later meets an
+// exhausted reserve becomes energy-deferred without a second entry, and an
+// energy-deferred entry that meets a pending change hands itself to the barrier.
 func DeferPendingDispatch(trace TraceSnapshot, dispatch PendingDispatch) (TraceSnapshot, bool) {
+	updated, added, _ := deferPendingDispatch(trace, dispatch)
+	return updated, added
+}
+
+func deferPendingDispatch(trace TraceSnapshot, dispatch PendingDispatch) (TraceSnapshot, bool, bool) {
 	if dispatch.ID == "" || trace.Killed {
-		return trace, false
+		return trace, false, false
 	}
 	now := time.Now().UTC()
 	if dispatch.CreatedAt.IsZero() {
@@ -109,10 +119,17 @@ func DeferPendingDispatch(trace TraceSnapshot, dispatch PendingDispatch) (TraceS
 	if dispatch.Status == "" {
 		dispatch.Status = PendingDispatchPending
 	}
-	for _, existing := range trace.PendingDispatches {
-		if existing.ID == dispatch.ID && existing.Status.Active() {
-			return trace, false
+	for i := range trace.PendingDispatches {
+		existing := &trace.PendingDispatches[i]
+		if existing.ID != dispatch.ID || !existing.Status.Active() {
+			continue
 		}
+		changed := refreshPendingDispatch(existing, dispatch, now)
+		if requiresEnergyDeferralReason(dispatch.Reason) && trace.EnergyRemaining <= 0 {
+			updated, opened := OpenEnergyPause(trace, dispatch.Reason, now)
+			trace, changed = updated, changed || opened
+		}
+		return trace, false, changed
 	}
 	trace.PendingDispatches = append(trace.PendingDispatches, dispatch)
 	// The first energy-caused deferral opens the pause episode in this same
@@ -121,7 +138,31 @@ func DeferPendingDispatch(trace TraceSnapshot, dispatch PendingDispatch) (TraceS
 	if requiresEnergyDeferralReason(dispatch.Reason) && trace.EnergyRemaining <= 0 {
 		trace, _ = OpenEnergyPause(trace, dispatch.Reason, now)
 	}
-	return trace, true
+	return trace, true, true
+}
+
+// refreshPendingDispatch moves an active entry to the deferral that now owns it
+// without changing its identity, creation time, or source event.
+func refreshPendingDispatch(existing *PendingDispatch, next PendingDispatch, now time.Time) bool {
+	changed := existing.Reason != next.Reason ||
+		existing.Purpose != next.Purpose ||
+		existing.AnalysisOf != next.AnalysisOf ||
+		!samePendingCondition(existing.Condition, next.Condition)
+	existing.Reason = next.Reason
+	existing.Purpose = next.Purpose
+	existing.AnalysisOf = next.AnalysisOf
+	existing.Condition = next.Condition
+	if changed {
+		existing.UpdatedAt = now
+	}
+	return changed
+}
+
+func samePendingCondition(a, b *PendingCondition) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // ResolvePendingDispatch closes one deferred item without touching task state.

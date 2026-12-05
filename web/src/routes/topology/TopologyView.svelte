@@ -113,6 +113,22 @@
 				is remembered per colony. Colours follow the console theme, and the four contracts keep
 				one hue each.
 			</p>
+			{#if topology.edges.some((edge) => edge.conditional)}
+				<p
+					id="topology-conditional-legend"
+					class="flex items-start gap-2 rounded-box border border-base-300 bg-base-200/30 px-3 py-2 text-xs text-base-content/70"
+				>
+					<span
+						class="mt-1 inline-block w-6 shrink-0 border-t-2 border-dashed border-warning"
+						aria-hidden="true"
+					></span>
+					<span>
+						A <span class="font-mono">conditional</span> subscription is drawn warning-toned and
+						dashed: the rule's condition may turn the edge into a runtime no-op, so the graph shows
+						a potential reaction, not a guarantee.
+					</span>
+				</p>
+			{/if}
 		</section>
 
 		<!-- The Mermaid is the same graph the CLI prints, and it is the text path to

@@ -14,6 +14,7 @@
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import SessionLaunchDrawer from '../../sessions/SessionLaunchDrawer.svelte';
 	import TrailConfigPanel from './TrailConfigPanel.svelte';
+	import TrailConditionDecisions from './TrailConditionDecisions.svelte';
 	import TrailForkPanel from './TrailForkPanel.svelte';
 	import TrailConfigHistory from './TrailConfigHistory.svelte';
 	import { createTraceStore, type TraceStore } from '$lib/stores/trace.svelte';
@@ -404,6 +405,8 @@
 				</ul>
 			{/if}
 		</Section>
+
+		<TrailConditionDecisions {store} />
 
 		{#if worktree}
 			<Section id="trace-worktree" title="Worktree" collapsible open={false}>

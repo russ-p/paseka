@@ -1,0 +1,18 @@
+# Reference subscriber condition: present only large accumulated diffs.
+# The threshold is colony configuration, not a test constant.
+role: presenter
+adapter: cursor
+prompt_template: default.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      timeout: 10s
+      on_error: skip
+      workspace: trace
+      env:
+        MIN_DIFF_LINES: "20"
+        DIFF_BASE: main

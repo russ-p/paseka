@@ -102,7 +102,12 @@ type ApplyResult struct {
 	// SkillWarnings reports skills a role still lists that the ledger disables.
 	// They are skipped, not fatal, and the candidate stays valid.
 	SkillWarnings []string
-	DryRun        bool
+	// ConditionWarnings reports condition scripts a candidate references from
+	// outside its configuration root. They are valid on this machine but are not
+	// carried by the snapshot, unlike a missing in-root script, which refuses
+	// the candidate.
+	ConditionWarnings []string
+	DryRun            bool
 }
 
 type preparedCandidate struct {
@@ -259,14 +264,15 @@ func Apply(opts ApplyOptions) (ApplyResult, error) {
 
 	effective, shadowed := previewDiffs(opts, baseInventory, candidate.inventory, baseTree, candidate.tree)
 	result := ApplyResult{
-		Manifest:      manifest,
-		NewRef:        candidate.ref,
-		Diff:          diffInventories(baseInventory.Entries, candidate.inventory.Entries),
-		EffectiveDiff: effective,
-		ShadowedDiff:  shadowed,
-		RemainingWork: remaining,
-		SkillWarnings: skillReport.Warnings,
-		DryRun:        opts.DryRun,
+		Manifest:          manifest,
+		NewRef:            candidate.ref,
+		Diff:              diffInventories(baseInventory.Entries, candidate.inventory.Entries),
+		EffectiveDiff:     effective,
+		ShadowedDiff:      shadowed,
+		RemainingWork:     remaining,
+		SkillWarnings:     skillReport.SkillWarnings,
+		ConditionWarnings: skillReport.ConditionWarnings,
+		DryRun:            opts.DryRun,
 	}
 
 	if opts.DryRun {

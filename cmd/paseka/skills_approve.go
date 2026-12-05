@@ -311,6 +311,11 @@ func printTrialResult(
 			return err
 		}
 	}
+	for _, finding := range result.ConditionWarnings {
+		if _, err := fmt.Fprintf(out, "  condition finding: %s\n", finding); err != nil {
+			return err
+		}
+	}
 	if result.Change.Outcome == trailconfig.OutcomeApplied {
 		for _, bundle := range bundles {
 			verb := "decision"

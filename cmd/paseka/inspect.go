@@ -21,6 +21,7 @@ func newInspectCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newInspectUsageCmd())
 	cmd.AddCommand(newInspectMetricsCmd())
+	cmd.AddCommand(newInspectConditionsCmd())
 	return cmd
 }
 

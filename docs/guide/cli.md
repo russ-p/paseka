@@ -58,7 +58,7 @@ Non-empty **`PASEKA_PROFILE`** selects a profile when the flags are omitted (fla
 
 | Command | NATS required? |
 | ------- | -------------- |
-| `paseka init`, `bee run --no-bus`, `bee chat`, `session`, `status`, `colony topology`, `nuc`, `console`, `purge` (filesystem only), `export`, `inspect usage`, `inspect metrics`, `skills` | No |
+| `paseka init`, `bee run --no-bus`, `bee chat`, `session`, `status`, `colony topology`, `nuc`, `console`, `purge` (filesystem only), `export`, `inspect usage`, `inspect metrics`, `inspect conditions`, `skills` | No |
 | `paseka purge --bus` | Yes — requires `nats.url` and `--trace` |
 | `paseka bee run` (default) | Optional — publishes domain events when `nats.url` is configured |
 | `paseka run`, `doctor`, `replay`, `verify`, `signal`, `cue`, `proposal approve\|reject\|discard`, `energy`, `task create`, `task start`, `task retry`, `gate telegram` | Yes |
@@ -540,7 +540,7 @@ Check NATS connectivity, JetStream resources, and colony bee wiring for the colo
 | ---- | ----- | ----------- |
 | `--path` | `-C` | Colony resolution start directory |
 
-**Reports:** connection, JetStream, event stream, task-ledger KV bucket, object store bucket; **config profile** (effective name or none, layers loaded, remapped roles, skipped `script` / `command:` bees, available names); **code proposal wiring** (worktree ↔ kind mismatches as errors, bare `code.proposal` alias as warnings, missing subscribers / verification publishes as advisories); **standing trails** (warnings when a standing SIGNAL kind has only `worktree: true` subscribers, a standing tick bee publishes isolated `code.proposal`, or an isolated proposal already sits on a standing trail); **pull-request delivery** (unknown `defaults.delivery` is an error; `pull_request` without origin or home `forge.command` is a warning); **task dependencies** (warnings for a trail with a planned task whose `dependsOn` names an unknown, cancelled, or blocked task, or forms a cycle — the state that keeps the final gate closed); **skills** (the same store scan `paseka skills validate` uses — an invalid `SKILL.md`, a stray entry at the store root, or a budget breach — as errors).
+**Reports:** connection, JetStream, event stream, task-ledger KV bucket, object store bucket; **config profile** (effective name or none, layers loaded, remapped roles, skipped `script` / `command:` bees, available names); **code proposal wiring** (worktree ↔ kind mismatches as errors, bare `code.proposal` alias as warnings, missing subscribers / verification publishes as advisories); **subscription conditions** (load-time condition defects as errors; warnings for a missing, unreadable, or non-executable script, a script outside the pinned configuration root, a condition on `verification.failed`, `verification.success`, or `task.completed`, a condition on a Bee that publishes a gate-like verification or code-proposal kind, and a wildcard rule with a condition; an advisory states that script semantics are not validated); **standing trails** (warnings when a standing SIGNAL kind has only `worktree: true` subscribers, a standing tick bee publishes isolated `code.proposal`, or an isolated proposal already sits on a standing trail); **pull-request delivery** (unknown `defaults.delivery` is an error; `pull_request` without origin or home `forge.command` is a warning); **task dependencies** (warnings for a trail with a planned task whose `dependsOn` names an unknown, cancelled, or blocked task, or forms a cycle — the state that keeps the final gate closed); **skills** (the same store scan `paseka skills validate` uses — an invalid `SKILL.md`, a stray entry at the store root, or a budget breach — as errors).
 
 Exits with an error if any check fails.
 
@@ -1014,9 +1014,36 @@ paseka inspect usage --since 2026-10-01 --adapter opencode --adapter cursor
 paseka inspect usage --since 2026-10-01 --purpose work --bee builder --json
 ```
 
+### `paseka inspect conditions`
+
+Project one trail's durable subscription-condition decisions from `.paseka/runs/<traceId>/conditions/`. The read merges the compact `index.ndjson` with each evaluation's `decision.json`, falls back to the index when an evaluation record is missing or corrupt, and also reads evaluation records the index does not list. It works from disk without NATS and does not require the runtime to be alive. The same projection feeds `paseka inspect metrics`, the Queen Console trail view through `GET /api/traces/<traceId>/conditions`, and every trace export, so the shell and the Console cannot disagree about a verdict, exit status, or reason.
+
+The human form prints the observation time, evaluation counts (`run`, `skip`, `error`, and `other`), duration total/average/max, coverage, an explicit `pattern` when every evaluation skipped or every evaluation errored, and one detailed block per decision: evaluation id and time, verdict and exit code, timeout/signal/truncation flags, event identity, Bee and rule index, command and hash, configuration ref/revision, workspace, applied `on_error`, stdout/stderr tails, and the execution error. Diagnostics follow the decisions.
+
+`--json` prints one `ConditionDecisions` document:
+
+- `schemaVersion`, `traceId`, `observedAt`;
+- `summary` — `total`, `run`, `skip`, `error`, `other`, `durationMs`, `averageDurationMs`, `minDurationMs`, `maxDurationMs`, and `pattern` (`all-skip` or `all-error` when every evaluation reached that verdict);
+- `decisions` — each full `ConditionDecision` record (the fields listed above, including `stdoutTail`, `stderrTail`, `timedOut`, `signaled`, `signal`, `truncated`, `onError`, and `error`);
+- `coverage` — `complete`, `partial`, `unavailable`, or `absent`;
+- `warnings` — `{group: "conditions", kind, detail}` entries.
+
+A missing decision record, a corrupt index line, a decision missing from the index, or a decision that disagrees with the index produces a warning and leaves the valid decisions readable; the command still exits zero. A trail with no condition store is ordinary and reads as `coverage: absent` with no decisions.
+
+| Flag | Short | Required | Description |
+| ---- | ----- | -------- | ----------- |
+| `--trace` | | yes | Flight trail id |
+| `--json` | | | Print the full projection document |
+| `--path` | `-C` | | Colony resolution start directory |
+
+```bash
+paseka inspect conditions --trace trace-1
+paseka inspect conditions --trace trace-1 --json | jq '.decisions[] | select(.verdict == "skip")'
+```
+
 ### `paseka inspect metrics`
 
-Project one flight trail from its retained disk evidence — no NATS. The output is a versioned `TrailMetrics` object (`schemaVersion: 1`) covering cue origin and ingresses, the entry task class, fork lineage and configuration versions, work state/stage/revision/completion, the initial honey budget and spend, tokens, run and task counts (executions, retries, verification failures, gate rejections), `byPurpose` work/closing/analysis splits, review and feedback counts, active/wall time, and explicit coverage and warnings.
+Project one flight trail from its retained disk evidence — no NATS. The output is a versioned `TrailMetrics` object (`schemaVersion: 1`) covering cue origin and ingresses, the entry task class, fork lineage and configuration versions, work state/stage/revision/completion, the initial honey budget and spend, tokens, run and task counts (executions, retries, verification failures, gate rejections), `byPurpose` work/closing/analysis splits, review and feedback counts, subscription-condition evaluation totals and durations, active/wall time, and explicit coverage and warnings.
 
 | Flag | Short | Required | Description |
 | ---- | ----- | -------- | ----------- |
@@ -1025,7 +1052,9 @@ Project one flight trail from its retained disk evidence — no NATS. The output
 | `--write` | | | Persist the projection to `.paseka/runs/<traceId>/metrics.json` |
 | `--path` | `-C` | | Colony resolution start directory |
 
-Without `--json` it prints a short table: class, cue origin and ingress attribution counts, lineage and configuration, work state plus the derived `stage` (`work`, `closing`, `gate`, `delivered`) and revision, completion identity, pending/honey-pause admission, honey budget/spent by reason, tokens, run outcomes, the purpose buckets, per-task rework rows, review/feedback counts, durations, coverage, and warnings.
+Without `--json` it prints a short table: class, cue origin and ingress attribution counts, lineage and configuration, work state plus the derived `stage` (`work`, `closing`, `gate`, `delivered`) and revision, completion identity, pending/honey-pause admission, honey budget/spent by reason, tokens, run outcomes, the purpose buckets, subscription-condition totals, per-task rework rows, review/feedback counts, durations, coverage, and warnings.
+
+The `conditions` block is the aggregate of the same projection `paseka inspect conditions` prints. It counts evaluations and the `run`/`skip`/`error` verdicts, sums their recorded durations, reports the average and maximum, and names a constant pattern: `all-skip` means every evaluation declined its reaction, and `all-error` means every evaluation failed. A predicate that always skips or always errors is therefore measurable as a pattern rather than invisible because it produced no run. The `--json` form carries the same values under `conditions` and reports `coverage.conditions` as `complete`, `partial`, `unavailable`, or `absent`; damaged records add `[conditions/…]` warnings without failing the projection.
 
 Reading and writing are separate from completion. A default read changes no files and publishes nothing; `--write` persists the same projection the invocation printed and does **not** declare work completed — only the runtime's work-completion checkpoint certifies a completion snapshot, and it writes its own immutable copy under `.paseka/runs/<traceId>/completions/<completionId>/`. A missing trail is an error; a readable partial or legacy trail returns observed values with coverage and warnings instead of claiming exact zeros. Missing historical seed evidence reads as an unknown budget rather than today's defaults, and root aggregates stay total observed activity while `byPurpose.work` is the completion baseline.
 
@@ -1095,6 +1124,8 @@ Colony configuration projections (filesystem only — no NATS).
 ### `paseka colony topology`
 
 Print the colony EDA topology as a Mermaid `flowchart` derived from `.paseka/bees/*.yaml` and `.paseka/colony.yaml` `auto_invites`. Emits the same Mermaid string as Queen Console `GET /api/colony/topology` for the same colony root. Useful for docs, PRs, and offline inspection when `paseka run` is stopped.
+
+A subscription whose rule declares a `condition` is still drawn, but as a dotted `-.->` edge labelled `conditional`, with a legend that says the condition may skip the reaction at runtime. The structured projection carries `conditional: true` plus the rule index, command hash, and workspace under `condition`; it never carries the command text, which may contain a secret.
 
 | Flag | Short | Description |
 | ---- | ----- | ----------- |
@@ -1565,7 +1596,7 @@ deletion uses `paseka purge`; `trail drop` refuses a trail without fork lineage.
 
 ## `paseka export`
 
-Write a self-contained report for one flight trail to the current working directory. The file includes trace overview, tasks, runs (oldest first), and the full event timeline (oldest first). Use `--format html` (default) for a styled HTML page, or `--format md` for Markdown suitable for agent chats. Use `--include` to add optional analysis slices (usage, durations, committed config snapshots, agent logs, provider conversations, per-run offered and used skills) without changing the renderer.
+Write a self-contained report for one flight trail to the current working directory. The file includes trace overview, tasks, condition decisions, runs (oldest first), and the full event timeline (oldest first). Use `--format html` (default) for a styled HTML page, or `--format md` for Markdown suitable for agent chats. Use `--include` to add optional analysis slices (usage, durations, committed config snapshots, agent logs, provider conversations, per-run offered and used skills) without changing the renderer.
 
 Pass the flight trail id as a positional argument, matching `paseka replay <traceId>`. `--trace` is kept as an alternative; passing both is fine when they match, and passing two different ids is an error.
 
@@ -1586,6 +1617,8 @@ paseka export --trace <traceId> [--format html|md] [--include ...] [-C <dir>]
 **HTML** styling matches Queen Console (dark theme, JetBrains Mono from CDN with system fallbacks). Run and event summaries are rendered as Markdown inside the page; raw events are expandable JSON.
 
 **Markdown** keeps run and event summaries as-is (no HTML conversion) and puts each raw event in a fenced `json` code block.
+
+**Condition decisions** are always part of the report, in both formats. The section is the same read-only projection `paseka inspect conditions` prints: coverage, the run/skip/error counts and durations, an `all-skip` or `all-error` pattern, and one block per decision with the Bee, rule index, event identity, verdict, exit status, duration, timeout/signal/truncation flags, command and hash, configuration ref and revision, workspace, applied `on_error`, and the script's stdout/stderr reason tail. Diagnostics for damaged records follow the decisions, and a trail with no condition store says so explicitly rather than presenting an empty section. The export reads the decision store from disk, so an audit does not depend on the machine that made the decisions or on NATS.
 
 **`--include` slices** (independent of `--format`):
 

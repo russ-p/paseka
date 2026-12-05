@@ -82,6 +82,7 @@ publishes:
 | `kind` | `payload.kind` inside the event JSON (optional wildcard when omitted) |
 | `dispatch` | `task` — capability for task-ledger dispatches; `direct` — reactor runs this bee when the event arrives |
 | `purpose` | Optional admission purpose for the reaction. Only `analysis` may be configured, and only on a direct `SIGNAL/trail.work.completed` rule; it records the milestone as `analysisOf`. Work is the default and closing is runtime-owned. |
+| `condition` | Optional admission predicate on a direct rule. See §2.1. |
 
 If `dispatch` is omitted:
 
@@ -108,6 +109,63 @@ subscribes:
 The runtime admits the run with purpose `analysis` and `analysisOf` set to the milestone's `completionId`. The run executes at the colony (or fork) root, not the removable delivery worktree, and reads the retained checkpoint/result/metrics evidence. Its tasks, runs, sessions, and emitted events keep the analysis attribution, so they stay out of `byPurpose.work` and never reopen the work revision, hold completion, or block merge/PR publication.
 
 Dispatch is deduplicated by source milestone and reaction identity in `.paseka/runs/<traceId>/analysis/`, including after a reactor restart. A failed analysis is recorded as an analysis failure; retrying it is an explicit operator action (`paseka bee run|chat --purpose analysis --analysis-of <completionId>`), not an automatic redelivery. Accepting substantive findings is ordinary work admission: plan a work task, which reopens the episode and can produce a later completion.
+
+### 2.1 Subscription conditions
+
+A **direct** rule may declare an optional `condition`. It is a pure admission filter, not a workflow step: when the rule wins, the runtime runs a trusted command and reads its exit status.
+
+```yaml
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      timeout: 10s
+      on_error: run
+      workspace: trace
+      env:
+        MIN_DIFF_LINES: "20000"
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `command` | Required string or argv. `$CONFIG_ROOT` and the fixed command variables are substituted. |
+| `timeout` | Optional duration; default `10s`, maximum `2m`, positive. |
+| `on_error` | Required `run` or `skip`. There is no `fail` mode in v1. |
+| `workspace` | `colony` (default; colony or fork root plus sector) or `trace` (trace worktree plus sector, never created). |
+| `env` | Optional literals or `$HOST_VAR` references. |
+| `inherit_env` | `none` (default) or `bee`; only `bee` receives the producing Bee's declared `params.env` and adapter credential. |
+
+**Verdicts.** Exit `0` runs the reaction. Exit `1` acknowledges the event as a deliberate no-op: no honey, no attempt, no run directory, no analysis admission, and every other subscriber still reacts. Exit `2` or above, a signal, a timeout, and a command that cannot start are errors governed by `on_error`.
+
+**Order.** Evaluation happens after the trace-kill check, payload parsing, self-publish suppression, and duplicate/in-flight detection, and before the dispatch purpose is noted, analysis admission, the configuration barrier, the honey gate, attempt admission, and run-directory creation. The in-flight marker is taken first, so two deliveries cannot run the predicate twice; a false verdict releases it and re-runs completion. A trace killed during evaluation cancels the process and never dispatches, regardless of `on_error`.
+
+**Selection.** An analysis rule wins over an ordinary rule on the same Bee, and a false analysis condition does not fall back to the ordinary rule. Otherwise the first matching ordinary rule in YAML order wins and only its condition is evaluated.
+
+**Topology.** The configuration-derived graph still draws a conditional subscribe edge, but marks it `conditional` and carries the winning rule's index, command hash, and workspace so the predicate can be found without putting a command that may contain secrets into the projection. The Mermaid view uses a dotted subscribe arrow and a legend; the Queen Console styles the same edge and shows the same legend from the shared `TopologyEdge` type. A drawn conditional edge is a potential reaction, not a guarantee: the condition can turn it into a runtime no-op without changing the rest of the graph.
+
+**Trust.** Condition scripts live in committed colony configuration (recommended: `.paseka/conditions/`) and are captured into the trail's configuration snapshot. `$CONFIG_ROOT` resolves to that pinned tree, so a live edit does not change a bound trail and a proposal cannot rewrite the filter judging it. An unbound legacy trail keeps the live configuration. A condition may not be placed on `task.ready` or any other ledger-owned dispatch: a false verdict has no task state, so it is a load error.
+
+**Environment.** The condition receives the documented identity and event variables plus `PASEKA_EVENT_FILE` (full envelope JSON) and `PASEKA_EVENT_PAYLOAD_FILE` (payload JSON). Run-only variables are absent by design. Payload fields are not environment variables; use `jq` on the files.
+
+**Record.** Every evaluation writes a durable decision under `.paseka/runs/<traceId>/conditions/<evaluationId>/` and appends to `conditions/index.ndjson` before the verdict is acted on. The record includes the event identity, Bee, rule index, command hash, config ref/revision, workspace, timeout, exit code, verdict, timeout/signal flags, duration, output tails, truncation, applied `on_error`, and any execution error. A skip is a local admission fact, not a bus event, so no new event kind or task status is introduced. A record write failure applies `on_error`.
+
+**Inspection.** `paseka inspect conditions --trace <id>` reads the index and the per-evaluation records through one read-only projection and prints every decision with its full detail; `--json` carries the same fields the Queen Console will use. Missing or corrupt records become `[conditions/…]` diagnostics while valid decisions stay readable, and the read needs neither NATS nor a live runtime. `paseka inspect metrics` aggregates the same projection: total evaluations, `run`/`skip`/`error` counts, summed/average/max duration, and a named `all-skip` or `all-error` pattern so a predicate that admits nothing or fails every time is visible as a measurement rather than an absence. An absent store is ordinary (`coverage: absent`), not an error.
+
+**Doctor.** Load-time defects stay errors: a condition on a task dispatch, a malformed block, an unknown key, an invalid timeout, `on_error`, `workspace`, environment declaration, or `inherit_env` is the same load error the runtime would report. `paseka doctor` warns, with the Bee and rule index, when:
+
+- the condition script is missing, unreadable, or not executable;
+- the script path resolves outside the pinned configuration root (`$CONFIG_ROOT`);
+- the condition is on a mandatory `verification.failed`, `verification.success`, or `task.completed` reaction;
+- the condition is on a Bee that publishes a verification or code-proposal kind that looks like a mandatory review or commit gate;
+- a wildcard rule with no `kind` would run the predicate on every event of its type.
+
+A safe condition on an ordinary direct reaction produces no warning. In every colony that declares a condition, doctor also states that it checks only the script's location, readability, and executability — never the predicate's semantics — so a warning-free condition is not proof that the script is correct. A colony with no conditions gets no condition findings.
+
+**Reference example.** The acceptance fixture at [`internal/runtime/testdata/subscription-conditions/`](../../internal/runtime/testdata/subscription-conditions/) wires the first intended use: a presenter subscribes directly to isolated proposals, runs `.paseka/conditions/diff-large.sh` against the trace worktree, and takes its `MIN_DIFF_LINES` threshold from `presenter.yaml`. A small accumulated diff records a skip with no presenter run, attempt, run directory, or honey cost while the guard review still runs; a large diff records a run and dispatches the presenter. The reviewed worktree carries a decoy copy of the script, which is ignored because the command resolves from the pinned configuration tree.
+
+Full YAML field reference: [bee config](../guide/bee-config.md) §12.
 
 ---
 

@@ -7,6 +7,8 @@ import type {
 	ColonyConfig,
 	ConfigAdapter,
 	ConfigManifest,
+	ConditionDecision,
+	ConditionDecisions,
 	DashboardSummary,
 	EventFeedItem,
 	EventFeedPage,
@@ -203,6 +205,60 @@ export function traceDetail(overrides: Partial<TraceDetail> = {}): TraceDetail {
 				createdAt: '2026-09-25T18:04:22Z'
 			})
 		),
+		...overrides
+	};
+}
+
+export function conditionDecision(overrides: Partial<ConditionDecision> = {}): ConditionDecision {
+	return {
+		schemaVersion: 1,
+		evaluationId: 'cond-skip-1',
+		evaluatedAt: '2026-09-25T18:03:30Z',
+		traceId: 'trace-01a0bd6963faa14f',
+		eventId: 'evt-01',
+		eventType: 'MUTATION',
+		eventKind: 'code.proposal.isolated',
+		eventAgentId: 'run-03',
+		bee: 'presenter',
+		ruleIndex: 1,
+		command: ['sh', '.paseka/conditions/diff-large.sh'],
+		commandHash: 'sha256:abc123',
+		configRef: 'sha256:active',
+		configRevision: 2,
+		workspace: 'trace',
+		timeoutMs: 10000,
+		exitCode: 1,
+		verdict: 'skip',
+		durationMs: 42,
+		stderrTail: 'diff is 120 lines, below the 20000-line threshold\n',
+		onError: 'run',
+		...overrides
+	};
+}
+
+export function conditionDecisions(overrides: Partial<ConditionDecisions> = {}): ConditionDecisions {
+	const decisions = overrides.decisions ?? [];
+	return {
+		schemaVersion: 1,
+		traceId: 'trace-01a0bd6963faa14f',
+		observedAt: '2026-09-25T18:05:00Z',
+		summary: {
+			total: decisions.length,
+			run: decisions.filter((decision) => decision.verdict === 'run').length,
+			skip: decisions.filter((decision) => decision.verdict === 'skip').length,
+			error: decisions.filter((decision) => decision.verdict === 'error').length,
+			durationMs: decisions.reduce((total, decision) => total + decision.durationMs, 0),
+			averageDurationMs:
+				decisions.length === 0
+					? 0
+					: decisions.reduce((total, decision) => total + decision.durationMs, 0) /
+						decisions.length,
+			minDurationMs: decisions.length === 0 ? 0 : Math.min(...decisions.map((d) => d.durationMs)),
+			maxDurationMs: decisions.length === 0 ? 0 : Math.max(...decisions.map((d) => d.durationMs))
+		},
+		decisions,
+		coverage: decisions.length === 0 ? 'absent' : 'complete',
+		warnings: [],
 		...overrides
 	};
 }
@@ -595,7 +651,13 @@ export function topology(overrides: Partial<Topology> = {}): Topology {
 				kind: 'subscribe',
 				from: 'INSIGHT/review.note',
 				to: 'builder',
-				dispatch: 'direct'
+				dispatch: 'direct',
+				conditional: true,
+				condition: {
+					ruleIndex: 0,
+					commandHash: 'sha256:fixture-review-relevant',
+					workspace: 'colony'
+				}
 			},
 			{
 				kind: 'invite',

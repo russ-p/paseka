@@ -318,6 +318,10 @@ func (a *api) handleTraceByID(w http.ResponseWriter, r *http.Request) {
 		a.handleTraceEvents(w, r, traceID)
 		return
 	}
+	if suffix == "conditions" {
+		a.handleTraceConditions(w, r, traceID)
+		return
+	}
 	if suffix == "merge-diff" {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

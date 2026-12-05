@@ -9,6 +9,9 @@ subscribes:
   - type: SIGNAL
     kind: feature.requested
     dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/intake-relevant.sh"]
+      on_error: run
 publishes:
   - type: SIGNAL
     kind: feature.classified

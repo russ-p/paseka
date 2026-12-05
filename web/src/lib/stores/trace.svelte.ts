@@ -5,12 +5,14 @@ import {
 	cancelTrailConfig as requestConfigCancel,
 	decideForkRequest as requestForkDecision,
 	getTrace as requestTrace,
+	getTraceConditions as requestConditions,
 	listForkRequests as requestForkRequests,
 	listForksOf as requestForks,
 	listTraceArtifacts as requestArtifacts
 } from '$lib/api/client';
 import type {
 	ArtifactView,
+	ConditionDecisions,
 	ConfigManifest,
 	EnergyAddResult,
 	ForkDecision,
@@ -24,6 +26,7 @@ import type {
 interface TraceStoreOptions {
 	loadTrace?: (traceId: string) => Promise<TraceDetail>;
 	loadArtifacts?: (traceId: string) => Promise<ArtifactView[]>;
+	loadConditions?: (traceId: string) => Promise<ConditionDecisions>;
 	topUpEnergy?: (traceId: string, amount: number) => Promise<EnergyAddResult>;
 	applyConfig?: (traceId: string, body: TrailConfigApplyRequest) => Promise<TrailConfigApplyResult>;
 	cancelConfig?: (traceId: string, body: { changeId?: string; reason?: string }) => Promise<ConfigManifest>;
@@ -69,6 +72,7 @@ function isNotYetStarted(error: unknown): boolean {
 export function createTraceStore(options: TraceStoreOptions = {}) {
 	const readTrace = options.loadTrace ?? requestTrace;
 	const readArtifacts = options.loadArtifacts ?? requestArtifacts;
+	const readConditions = options.loadConditions ?? requestConditions;
 	const addEnergy = options.topUpEnergy ?? requestEnergy;
 	const applyConfigRequest = options.applyConfig ?? requestConfigApply;
 	const cancelConfigRequest = options.cancelConfig ?? requestConfigCancel;
@@ -81,9 +85,11 @@ export function createTraceStore(options: TraceStoreOptions = {}) {
 	let traceId = $state('');
 	let detail = $state<TraceDetail | null>(null);
 	let artifacts = $state<ArtifactView[]>([]);
+	let conditions = $state<ConditionDecisions | null>(null);
 	let loading = $state(true);
 	let error = $state('');
 	let artifactsError = $state('');
+	let conditionsError = $state('');
 	let energyError = $state('');
 	let topUpPending = $state(false);
 	let pendingTrail = $state(false);
@@ -244,6 +250,7 @@ export function createTraceStore(options: TraceStoreOptions = {}) {
 		awaitingSince = 0;
 		error = '';
 		loading = false;
+		await loadConditions(id);
 	}
 
 	async function loadArtifacts(id: string): Promise<void> {
@@ -261,14 +268,36 @@ export function createTraceStore(options: TraceStoreOptions = {}) {
 		artifactsError = '';
 	}
 
+	/**
+	 * Condition decisions are a separate read like the comb: a damaged record store
+	 * reports its own diagnostics, and a failed read does not hide the trail. The
+	 * projection is the CLI's own JSON, so the page never re-derives a verdict.
+	 */
+	async function loadConditions(id: string): Promise<void> {
+		let view: ConditionDecisions;
+		try {
+			view = await readConditions(id);
+		} catch (cause) {
+			if (traceId !== id) return;
+			conditions = null;
+			conditionsError = errorMessage(cause);
+			return;
+		}
+		if (traceId !== id) return;
+		conditions = view;
+		conditionsError = '';
+	}
+
 	/** Switching trails drops the previous payload so a stale one is never shown. */
 	async function load(id: string): Promise<void> {
 		if (id === traceId && detail !== null) return;
 		traceId = id;
 		detail = null;
 		artifacts = [];
+		conditions = null;
 		error = '';
 		artifactsError = '';
+		conditionsError = '';
 		energyError = '';
 		pendingTrail = false;
 		awaitingSince = 0;
@@ -327,6 +356,9 @@ export function createTraceStore(options: TraceStoreOptions = {}) {
 		get artifacts(): ArtifactView[] {
 			return artifacts;
 		},
+		get conditions(): ConditionDecisions | null {
+			return conditions;
+		},
 		get loading(): boolean {
 			return loading;
 		},
@@ -347,6 +379,9 @@ export function createTraceStore(options: TraceStoreOptions = {}) {
 		/** The comb is a separate endpoint, so its failure is reported apart from the trail's. */
 		get artifactsError(): string {
 			return artifactsError;
+		},
+		get conditionsError(): string {
+			return conditionsError;
 		},
 		get energyError(): string {
 			return energyError;

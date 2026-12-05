@@ -79,7 +79,7 @@ type Bee struct {
 | `command` | script: **yes** | Full agent argv (string or YAML list). Replaces `params`-based flag mapping. |
 | `post_exec` | no | Hook after AFK `bee run` and interactive `bee chat`. Failures are logged; they do not fail the bee run. |
 | `checks` | no | Runtime-owned mechanical gate for AFK proposals: `command`, optional `timeout` (default `10m`), optional `rejection_cap` (default `2`, `0` = no cap). A failure fails the run with reason `checks_failed`, suppresses the proposal, and emits a platform-authored `verification.failed` that drives builder rework. See §6. |
-| `subscribes` | no | Event → dispatch rules. Empty = backward-compatible allow any `task.ready`. A rule may set `purpose: analysis` on a direct `SIGNAL/trail.work.completed` subscription to start a same-trail analysis run. See [bee routing](../reference/bee-routing.md). |
+| `subscribes` | no | Event → dispatch rules. Empty = backward-compatible allow any `task.ready`. A rule may set `purpose: analysis` on a direct `SIGNAL/trail.work.completed` subscription to start a same-trail analysis run, and an optional `condition` block filters a direct reaction. See [bee routing](../reference/bee-routing.md) and §12. |
 | `publishes` | no | Advisory expected outputs; undeclared domain publishes warn only (MVP). |
 | `completion_contract` | no | Hard post-run event requirements; violation fails the run. |
 | `run_summary` | no | `auto` (default) \| `required` \| `disabled` — controls `INSIGHT/run.summary` synthesis/enforcement. |
@@ -463,3 +463,54 @@ Precedence (highest wins), from [prompt templates](prompt-templates.md):
 4. `colony.yaml` → `defaults.prompt_template`
 
 Do not store prompts in `~/.config/paseka/`.
+
+---
+
+## 12. Subscription conditions
+
+A **direct** subscription rule may declare an optional `condition` block. It is a pure admission predicate: when the rule matches an event, the runtime runs the command before any expensive admission, and the process exit status decides whether this reaction runs.
+
+```yaml
+# .paseka/bees/presenter.yaml
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      timeout: 10s          # default 10s, maximum 2m
+      on_error: run         # required: run | skip
+      workspace: trace      # colony (default) | trace
+      env:
+        MIN_DIFF_LINES: "20000"
+        GITHUB_TOKEN: $HOST_GITHUB_TOKEN
+      inherit_env: none     # none (default) | bee
+```
+
+| Field | Required | Meaning |
+| ----- | -------- | ------- |
+| `command` | yes | String or argv, same syntax as `command`, `post_exec`, and `checks.command`. `$CONFIG_ROOT` and the fixed command variables are substituted. |
+| `timeout` | no | Duration; default `10s`, maximum `2m`. Zero, negative, unparsable, and over-limit values fail load. |
+| `on_error` | yes | `run` or `skip`. There is no `fail` mode: direct dispatch is asynchronous and cannot honestly propagate a retry to the bus. |
+| `workspace` | no | `colony` (colony or fork root, plus sector path) or `trace` (trace worktree, plus sector path). `trace` never creates a missing worktree; that is an error under `on_error`. |
+| `env` | no | Declared literals or host references (`$HOST_VAR`). Values are passed to the condition process only. |
+| `inherit_env` | no | `none` (default) or `bee`. `bee` opts in to the producing Bee's declared `params.env` and adapter credential. |
+
+**Exit codes.** `0` runs the reaction. `1` acknowledges the event as a deliberate no-op: no honey, no attempt, no run directory, no analysis admission, and other subscribers still react. `2` or above, a signal, a timeout, or a command that cannot start is an error governed by `on_error`.
+
+**Evaluation order.** A condition is evaluated after the trace-kill check, event payload parsing, self-publish suppression, and duplicate/in-flight detection, and before the dispatch purpose is noted, analysis admission, the configuration barrier, honey, attempt admission, and run-directory creation. The in-flight marker is taken before evaluation, so concurrent deliveries cannot run the predicate twice; a false verdict releases it and re-runs the work-completion boundary. A trace killed during evaluation cancels the process and never dispatches, regardless of `on_error`.
+
+**Rule selection.** An analysis rule wins over an ordinary rule on the same Bee; a false analysis condition never falls back to the ordinary rule, because an analysis must not silently become work. Otherwise the first matching ordinary rule (YAML order) wins and only its condition is evaluated.
+
+**Trust boundary.** Condition scripts are trusted colony configuration, like `checks`. They are resolved from the trail's **pinned** configuration tree (`.paseka/conditions/` is captured into the snapshot) through `$CONFIG_ROOT`, never from the worktree under review. A bound trail therefore ignores later edits to the live colony and to the proposal; an unbound legacy trail keeps reading live configuration. The predicate is read-only: `workspace: trace` never creates a worktree. Scripts travel with the rules: Nuc export carries the referenced scripts and import refuses a pack whose script is absent, a trail configuration candidate refuses a missing in-root script, an outside-root path is reported as a finding, and a trail export with `--include config` includes the captured files.
+
+**Environment.** A condition receives `PASEKA_TRACE_ID`, `PASEKA_TASK_ID`, `PASEKA_BEE`, `PASEKA_COLONY_ROOT`, `PASEKA_CONFIG_ROOT`, `PASEKA_CONFIG_REF`, `PASEKA_CONFIG_REVISION`, `PASEKA_WORKSPACE`, `PASEKA_CONDITION_ID`, `PASEKA_CONDITION_DIR`, `PASEKA_EVENT_ID`, `PASEKA_EVENT_TYPE`, `PASEKA_EVENT_KIND`, `PASEKA_EVENT_AGENT_ID`, `PASEKA_EVENT_SEQ`, `PASEKA_EVENT_FILE` (full envelope JSON), and `PASEKA_EVENT_PAYLOAD_FILE` (payload JSON). Run-only variables (`PASEKA_AGENT_ID`, `PASEKA_RUN_DIR`, `PASEKA_RESULT_FILE`, `PASEKA_PROMPT_FILE`, `PASEKA_SYSTEM_FILE`, `PASEKA_SKILLS`) are absent by design. Payload fields are not projected into the environment; use `jq` against the event files.
+
+**Decision record.** Every evaluation writes `.paseka/runs/<traceId>/conditions/<evaluationId>/` (`decision.json`, `event.json`, `payload.json`, `stdout.txt`, `stderr.txt`) and appends a compact entry to `conditions/index.ndjson` **before** the verdict is acted on. The record names the event, Bee, winning rule index, command and command hash, config ref/revision, workspace, timeout, exit code, verdict (`run` / `skip` / `error`), timeout/signal flags, duration, output tails, truncation, the applied `on_error`, and any execution error. A record that cannot be written is an error under `on_error`: a verdict nobody can read never becomes a silent skip. Output is capped at 64 KiB per stream with a truncation flag.
+
+Task dispatches (`task.ready` and any other ledger-owned dispatch) reject a condition at load: a false verdict has no ledger state, and a filter must not become a task policy. Colonies without conditions keep their existing routing byte-for-byte.
+
+**Doctor.** Load-time condition defects are errors, not warnings: an unknown key or malformed block, a missing/empty command, an invalid timeout, `on_error`, `workspace`, environment declaration, or `inherit_env`, and a condition on a task dispatch. `paseka doctor` warns for a missing, unreadable, or non-executable script; a script path outside the pinned configuration root; a condition on `verification.failed`, `verification.success`, or `task.completed`; a condition on a Bee that publishes a gate-like verification or code-proposal kind; and a wildcard rule whose condition would run on every event of a type. A safe ordinary direct reaction has no warning. Doctor also states that it does not validate script semantics, so a warning-free condition is not a guarantee that its predicate is correct.
+
+**Reference example.** [`internal/runtime/testdata/subscription-conditions/`](../../internal/runtime/testdata/subscription-conditions/) is the worked version of this section and the acceptance fixture for the feature. Its `presenter` Bee subscribes directly to `code.proposal.isolated` with `workspace: trace`; `.paseka/conditions/diff-large.sh` sums the added and removed lines of the accumulated `git diff` in the trace worktree against `DIFF_BASE`. `MIN_DIFF_LINES` is fixture configuration in `presenter.yaml`, so changing the fixture threshold changes the verdict. The scenario asserts that a diff below the threshold records `skip`, leaves the presenter unrun, opens no presenter attempt or run directory, adds no honey beyond the guard's existing review, and leaves the guard review unchanged; a diff at or above it records `run` and dispatches the presenter. A decoy copy of the script committed inside the reviewed worktree is ignored because `$CONFIG_ROOT` resolves the real script from the trail snapshot.

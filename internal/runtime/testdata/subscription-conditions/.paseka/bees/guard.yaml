@@ -1,0 +1,15 @@
+# The existing proposal/review reaction. The conditional presenter must not
+# change whether, where, or how the guard reviews an isolated proposal.
+role: guard
+adapter: cursor
+prompt_template: default.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+publishes:
+  - type: VERIFICATION
+    kind: verification.success
+  - type: VERIFICATION
+    kind: verification.failed

@@ -1146,6 +1146,18 @@ func collectSources(ctx colony.Context) ([]sourceFile, error) {
 	if err := addTree(".paseka/cues", colony.PasekaPath(root, "cues"), yamlFile); err != nil {
 		return nil, err
 	}
+	// Condition scripts are trusted colony code, resolved from the pinned tree
+	// rather than the worktree under review. Capturing them here is what keeps
+	// a bound trail's filters immutable.
+	if err := addTree(".paseka/conditions", colony.PasekaPath(root, "conditions"), nil); err != nil {
+		return nil, err
+	}
+	// A bee may name a condition script from another directory under the
+	// configuration root. Capture every referenced file too, so the candidate
+	// snapshot carries the rule rather than only the conventional directory.
+	if err := captureConditionSources(ctx, addFile); err != nil {
+		return nil, err
+	}
 	if err := addTree(".paseka/skills", colony.PasekaPath(root, "skills"), nil); err != nil {
 		return nil, err
 	}
@@ -1196,6 +1208,50 @@ func collectSources(ctx colony.Context) ([]sourceFile, error) {
 
 func yamlFile(name string) bool {
 	return strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml")
+}
+
+// captureConditionSources records every condition script a bee names that lives
+// under the configuration root, including a script kept outside the conventional
+// `.paseka/conditions/` directory. A reference outside the root is not portable
+// and is left to candidate validation to report; a missing file is likewise
+// reported there instead of being silently invented here.
+func captureConditionSources(ctx colony.Context, addFile func(logical, path string) error) error {
+	bees, err := ctx.LoadAllBees()
+	if err != nil {
+		return fmt.Errorf("trailconfig: resolve condition scripts: %w", err)
+	}
+	roles := make([]string, 0, len(bees))
+	for role := range bees {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+
+	root := filepath.Clean(ctx.ColonyRoot)
+	for _, role := range roles {
+		for i, sub := range bees[role].Subscribes {
+			if sub.Condition == nil {
+				continue
+			}
+			refs, err := colony.ConditionScriptReferences(sub.Condition, root)
+			if err != nil {
+				return fmt.Errorf("trailconfig: bee %q subscribes[%d]: condition: %w", role, i, err)
+			}
+			for _, ref := range refs {
+				if !ref.Pinned {
+					continue
+				}
+				rel, err := filepath.Rel(root, filepath.Clean(ref.Path))
+				if err != nil || rel == "." || rel == ".." ||
+					filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					continue
+				}
+				if err := addFile(filepath.ToSlash(rel), ref.Path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func buildInventory(contents []capturedFile, resolved Resolved) Inventory {

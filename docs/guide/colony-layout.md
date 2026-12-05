@@ -46,6 +46,8 @@ Version-controlled colony definition. Safe to commit; no secrets.
 ├── cues/                # Forage Cue ingress shortcuts (committed); see [cues](cues.md)
 │   ├── feature.yaml
 │   └── hotfix.yaml
+├── conditions/          # subscription condition scripts (committed); see bee-config §12
+│   └── diff-large.sh
 ├── .gitignore           # ignores worktrees/, runs/, cache/, *.local.yaml
 ├── runs/                # gitignored — per-agent file IPC, trail records, and retained configuration
 │   └── <traceId>/
@@ -138,6 +140,8 @@ sectors:
 A **sector** is a named path inside the colony. Tasks may optionally set `sector`; bees may declare a default `sector` in `bees/*.yaml`. Runtime resolves the adapter workspace as `colonyRoot/<sector.path>` or `.paseka/worktrees/<traceId>/<sector.path>` when `worktree: true`. The colony root remains the audit boundary for `.paseka/runs/`.
 
 **`bees/*.yaml`** — one file per role: binds the bee to an adapter, prompt template(s), optional `command` / `post_exec`, sector/worktree, and routing rules. Full schema, examples, and variable substitution: [bee config](bee-config.md). Event routing (`subscribes` / `publishes`): [bee routing](../reference/bee-routing.md). Project-local overrides that must not be committed live in `*.local.yaml` (gitignored).
+
+**`conditions/*`** — subscription condition scripts: committed, trusted colony code referenced from a direct `subscribes[]` rule (see [bee config §12](bee-config.md#12-subscription-conditions)). Reference them through `$CONFIG_ROOT/.paseka/conditions/…`; a path outside the configuration root is a `doctor` finding and is not portable. `.paseka/conditions/` and every other script a bee references under the configuration root are captured into the trail's immutable configuration snapshot, so a bound trail keeps the rule it started with. Nuc export carries the referenced scripts in `spec.conditions` and import refuses a bee whose script did not travel; a trail export with `--include config` shows the captured files.
 
 ### 2.1 Prompt templates
 

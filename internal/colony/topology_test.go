@@ -120,6 +120,134 @@ func TestTopologyMermaidNodeIDsSanitized(t *testing.T) {
 	}
 }
 
+func TestBuildTopologyMarksConditionalSubscribeEdges(t *testing.T) {
+	root := t.TempDir()
+	writeBeeYAML(t, root, "presenter", `role: presenter
+adapter: cursor
+prompt_template: presenter.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      on_error: run
+      workspace: trace
+  - type: SIGNAL
+    kind: feature.requested
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/intake-relevant.sh"]
+      on_error: skip
+`)
+	writeBeeYAML(t, root, "guard", `role: guard
+adapter: cursor
+prompt_template: guard.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+`)
+
+	topo, err := colony.BuildTopology(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conditional := findSubscribeEdge(t, topo, "MUTATION/code.proposal.isolated", "presenter")
+	if !conditional.Conditional {
+		t.Fatal("conditional subscribe edge was not marked")
+	}
+	if conditional.Condition == nil {
+		t.Fatal("conditional subscribe edge carries no rule identity")
+	}
+	if conditional.Condition.RuleIndex != 0 {
+		t.Fatalf("rule index = %d, want 0", conditional.Condition.RuleIndex)
+	}
+	wantHash := colony.CommandHash([]string{"sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"})
+	if conditional.Condition.CommandHash != wantHash {
+		t.Fatalf("command hash = %q, want %q", conditional.Condition.CommandHash, wantHash)
+	}
+	if conditional.Condition.Workspace != colony.ConditionWorkspaceTrace {
+		t.Fatalf("workspace = %q, want trace", conditional.Condition.Workspace)
+	}
+
+	ordinary := findSubscribeEdge(t, topo, "MUTATION/code.proposal.isolated", "guard")
+	if ordinary.Conditional || ordinary.Condition != nil {
+		t.Fatalf("ordinary subscribe edge changed: %+v", ordinary)
+	}
+
+	second := findSubscribeEdge(t, topo, "SIGNAL/feature.requested", "presenter")
+	if !second.Conditional || second.Condition.RuleIndex != 1 {
+		t.Fatalf("second rule identity = %+v, want conditional rule index 1", second.Condition)
+	}
+}
+
+func TestTopologyMermaidMarksConditionalEdgesAndLegend(t *testing.T) {
+	root := t.TempDir()
+	writeBeeYAML(t, root, "presenter", `role: presenter
+adapter: cursor
+prompt_template: presenter.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+    condition:
+      command: ["sh", "$CONFIG_ROOT/.paseka/conditions/diff-large.sh"]
+      on_error: skip
+`)
+	topo, err := colony.BuildTopology(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mermaid := colony.TopologyMermaid(topo)
+
+	if !strings.Contains(mermaid, `-.->|subscribe direct conditional| B_presenter`) {
+		t.Fatalf("conditional edge is not dotted and labelled:\n%s", mermaid)
+	}
+	if strings.Contains(mermaid, `E_MUTATION_code_proposal_isolated -->|subscribe direct| B_presenter`) {
+		t.Fatalf("conditional edge still uses the ordinary style:\n%s", mermaid)
+	}
+	if !strings.Contains(mermaid, "subgraph legend [Legend]") ||
+		!strings.Contains(mermaid, "condition may skip at runtime") {
+		t.Fatalf("conditional edge legend is missing:\n%s", mermaid)
+	}
+}
+
+func TestTopologyMermaidOmitsLegendWhenNoEdgeIsConditional(t *testing.T) {
+	root := t.TempDir()
+	writeBeeYAML(t, root, "guard", `role: guard
+adapter: cursor
+prompt_template: guard.md
+worktree: true
+subscribes:
+  - type: MUTATION
+    kind: code.proposal.isolated
+    dispatch: direct
+`)
+	topo, err := colony.BuildTopology(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(colony.TopologyMermaid(topo), "legend") {
+		t.Fatal("a colony without conditions grew a legend")
+	}
+}
+
+func findSubscribeEdge(t *testing.T, topo colony.Topology, from, to string) colony.TopologyEdge {
+	t.Helper()
+	for _, edge := range topo.Edges {
+		if edge.Kind == "subscribe" && edge.From == from && edge.To == to {
+			return edge
+		}
+	}
+	t.Fatalf("missing subscribe edge %s -> %s", from, to)
+	return colony.TopologyEdge{}
+}
+
 func topologyHasBee(topo colony.Topology, role string) bool {
 	for _, bee := range topo.Bees {
 		if bee.Role == role {

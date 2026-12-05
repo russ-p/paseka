@@ -223,6 +223,8 @@ func printTrailMetrics(w io.Writer, m runs.TrailMetrics) error {
 	printPurposeBucket(w, "analysis", m.ByPurpose.Analysis)
 	printPurposeBucket(w, "unknown", m.ByPurpose.Unknown)
 
+	printConditionSummary(w, m.Conditions, m.Coverage.Conditions)
+
 	if len(m.Tasks) > 0 {
 		fmt.Fprintf(w, "  tasks: %d (stable task-id order)\n", len(m.Tasks))
 		for _, task := range m.Tasks {
@@ -262,10 +264,11 @@ func printTrailMetrics(w io.Writer, m runs.TrailMetrics) error {
 	fmt.Fprintf(w, "  active: %s\n", secondsLabel(m.ActiveTimeSec))
 	fmt.Fprintf(w, "  wall: %s\n", secondsLabel(m.WallTimeSec))
 
-	fmt.Fprintf(w, "  coverage: events %s, runs %s, tasks %s, origin %s, lineage %s, configuration %s, honey %s, tokens %s, durations %s, purpose %s\n",
+	fmt.Fprintf(w, "  coverage: events %s, runs %s, tasks %s, origin %s, lineage %s, configuration %s, honey %s, tokens %s, durations %s, purpose %s, conditions %s\n",
 		m.Coverage.Events, m.Coverage.Runs, m.Coverage.Tasks, m.Coverage.Origin,
 		m.Coverage.Lineage, m.Coverage.Configuration,
-		m.Coverage.Honey, m.Coverage.Tokens, m.Coverage.Durations, m.Coverage.Purpose)
+		m.Coverage.Honey, m.Coverage.Tokens, m.Coverage.Durations, m.Coverage.Purpose,
+		m.Coverage.Conditions)
 
 	if len(m.Warnings) == 0 {
 		fmt.Fprintln(w, "  warnings: (none)")
@@ -326,4 +329,31 @@ func printPurposeBucket(w io.Writer, label string, bucket runs.MetricsPurpose) {
 		label, bucket.Runs, bucket.Failed, countLabel(bucket.Retries), honey, tokens, secondsLabel(bucket.ActiveTimeSec))
 	fmt.Fprintf(w, "      verification failed %d, review notes %d, gate rejections %d\n",
 		bucket.VerificationFailed, bucket.ReviewNotes, bucket.GateRejections)
+}
+
+// printConditionSummary reports subscription condition evaluations as a
+// measurement, not as an absence. A constant verdict is named so a predicate
+// that always skips or always errors is visible without reading the decisions.
+func printConditionSummary(w io.Writer, summary runs.ConditionEvaluationSummary, coverage string) {
+	if summary.Total == 0 {
+		if coverage == runs.CoverageAbsent {
+			fmt.Fprintln(w, "  conditions: (none recorded)")
+		} else {
+			fmt.Fprintf(w, "  conditions: evaluations 0 (coverage %s)\n", coverage)
+		}
+		return
+	}
+	other := ""
+	if summary.Other > 0 {
+		other = fmt.Sprintf(", other %d", summary.Other)
+	}
+	fmt.Fprintf(w, "  conditions: evaluations %d (run %d, skip %d, error %d%s), duration total %dms, average %.1fms, max %dms (coverage %s)\n",
+		summary.Total, summary.Run, summary.Skip, summary.Error, other,
+		summary.DurationMs, summary.AverageDurationMs, summary.MaxDurationMs, coverage)
+	switch summary.Pattern {
+	case runs.ConditionPatternAllSkip:
+		fmt.Fprintln(w, "  conditions note: pattern all-skip — every evaluation skipped; the rule currently admits nothing")
+	case runs.ConditionPatternAllError:
+		fmt.Fprintln(w, "  conditions note: pattern all-error — every evaluation errored; the predicate is broken")
+	}
 }

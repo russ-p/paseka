@@ -1,6 +1,8 @@
 package colony
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"unicode"
@@ -25,15 +27,27 @@ type CommandVars struct {
 	AgentID      string
 	TaskID       string
 	ColonyRoot   string
-	Result       string // human-readable run summary text
-	ResultFile   string // path to summary.md (human-readable run log)
-	Meta         string // path to meta.json
-	RunDir       string // .paseka/runs/<traceId>/<agentId>/
+	// ConfigRoot is the configuration tree in force. A bound trail points at
+	// its frozen snapshot; a legacy trail points at the colony checkout.
+	ConfigRoot string
+	Result     string // human-readable run summary text
+	ResultFile string // path to summary.md (human-readable run log)
+	Meta       string // path to meta.json
+	RunDir     string // .paseka/runs/<traceId>/<agentId>/
 	// Env carries the launch plan's assembled environment as name/value pairs,
 	// so a command template can reference the same names the child process sees
 	// (PASEKA_* for script, the injected credential for the LLM adapters). The
 	// fixed fields above win on a name collision.
 	Env map[string]string
+}
+
+// CommandHash is the stable identity of an argv sequence. The condition
+// decision record uses the same construction, so a topology edge and a decision
+// both identify a predicate without carrying the command text, which may contain
+// a secret.
+func CommandHash(argv []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(argv, "\x00")))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // IsSet reports whether the bee declares a custom command.
@@ -146,6 +160,7 @@ func substituteCommandVars(s string, vars CommandVars) string {
 		"AGENT_ID":      vars.AgentID,
 		"TASK_ID":       vars.TaskID,
 		"COLONY_ROOT":   vars.ColonyRoot,
+		"CONFIG_ROOT":   vars.ConfigRoot,
 		"RESULT":        vars.Result,
 		"RESULT_FILE":   vars.ResultFile,
 		"META":          vars.Meta,

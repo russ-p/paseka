@@ -10,6 +10,7 @@ import (
 	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/cues"
 	"github.com/russ-p/paseka/internal/skills"
+	"gopkg.in/yaml.v3"
 )
 
 type fileAction string
@@ -35,10 +36,17 @@ func Import(doc Document, opts ImportOptions) (ImportResult, error) {
 	if err != nil {
 		return ImportResult{}, err
 	}
+	// A subscription must never land pointing at a script the pack did not
+	// carry. Validate every condition reference before the first write, so a
+	// missing script refuses the pack rather than installing a broken rule.
+	if err := validateConditionReferences(doc, opts.ColonyRoot); err != nil {
+		return ImportResult{}, err
+	}
 
 	var res ImportResult
 	beesDir := colony.BeesDir(opts.ColonyRoot)
 	promptsDir := colony.PasekaPath(opts.ColonyRoot, "prompts")
+	conditionsDir := colony.PasekaPath(opts.ColonyRoot, "conditions")
 
 	roles := make([]string, 0, len(doc.Spec.Bees))
 	for role := range doc.Spec.Bees {
@@ -68,6 +76,28 @@ func Import(doc Document, opts ImportOptions) (ImportResult, error) {
 		action, err := writeColonyFile(dest, []byte(content), opts.Force, opts.DryRun)
 		if err != nil {
 			return res, fmt.Errorf("nuc: prompt %q: %w", ref, err)
+		}
+		appendAction(&res, action, dest)
+	}
+
+	conditionPaths := make([]string, 0, len(doc.Spec.Conditions))
+	for ref := range doc.Spec.Conditions {
+		conditionPaths = append(conditionPaths, ref)
+	}
+	sort.Strings(conditionPaths)
+
+	for _, ref := range conditionPaths {
+		content := doc.Spec.Conditions[ref]
+		dest, err := joinUnder(conditionsDir, ref)
+		if err != nil {
+			return res, fmt.Errorf("nuc: condition %q: %w", ref, err)
+		}
+		// A condition script is executable configuration, so a fresh import
+		// carries the mode a shell script needs; bytes alone would import a
+		// rule the runtime cannot run.
+		action, err := writeColonyFileMode(dest, []byte(content), opts.Force, opts.DryRun, 0o755)
+		if err != nil {
+			return res, fmt.Errorf("nuc: condition %q: %w", ref, err)
 		}
 		appendAction(&res, action, dest)
 	}
@@ -278,7 +308,55 @@ func pathExists(path string) (bool, error) {
 	return false, err
 }
 
+// validateConditionReferences refuses a pack whose bee names a condition script
+// that is not carried in spec.conditions. The check parses only the subscribes
+// block and proves that every script the runtime would execute travels with the
+// pack, before any file is written.
+func validateConditionReferences(doc Document, colonyRoot string) error {
+	conditionsDir := colony.PasekaPath(colonyRoot, "conditions")
+	roles := make([]string, 0, len(doc.Spec.Bees))
+	for role := range doc.Spec.Bees {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+
+	for _, role := range roles {
+		var bee struct {
+			Subscribes []colony.SubscriptionRule `yaml:"subscribes"`
+		}
+		if err := yaml.Unmarshal([]byte(doc.Spec.Bees[role]), &bee); err != nil {
+			return fmt.Errorf("nuc: bee %q: %w", role, err)
+		}
+		for i, sub := range bee.Subscribes {
+			if sub.Condition == nil {
+				continue
+			}
+			refs, err := colony.ConditionScriptReferences(sub.Condition, colonyRoot)
+			if err != nil {
+				return fmt.Errorf("nuc: bee %q subscribes[%d]: condition: %w", role, i, err)
+			}
+			for _, ref := range refs {
+				rel, err := conditionScriptRel(conditionsDir, ref)
+				if err != nil {
+					return fmt.Errorf("nuc: bee %q subscribes[%d]: %w", role, i, err)
+				}
+				if _, ok := doc.Spec.Conditions[rel]; !ok {
+					return fmt.Errorf(
+						"nuc: bee %q subscribes[%d]: condition script %q is missing from spec.conditions; refusing to import a subscription whose script did not travel",
+						role, i, ref.Argument,
+					)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func writeColonyFile(path string, data []byte, force, dryRun bool) (fileAction, error) {
+	return writeColonyFileMode(path, data, force, dryRun, 0o644)
+}
+
+func writeColonyFileMode(path string, data []byte, force, dryRun bool, mode os.FileMode) (fileAction, error) {
 	_, err := os.Stat(path)
 	exists := err == nil
 	if err != nil && !os.IsNotExist(err) {
@@ -299,7 +377,10 @@ func writeColonyFile(path string, data []byte, force, dryRun bool) (fileAction, 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile(path, data, mode); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(path, mode); err != nil {
 		return "", err
 	}
 	if exists {

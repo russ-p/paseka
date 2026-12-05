@@ -949,6 +949,12 @@ func printApplyResult(result trailconfig.ApplyResult) {
 			fmt.Println("  - " + warning)
 		}
 	}
+	if len(result.ConditionWarnings) > 0 {
+		fmt.Println("Condition findings:")
+		for _, warning := range result.ConditionWarnings {
+			fmt.Println("  - " + warning)
+		}
+	}
 	if result.DryRun {
 		fmt.Printf("Dry run: %s -> %s\n", change.OldConfigRef, result.NewRef)
 	} else {

@@ -52,6 +52,10 @@ type TraceExportData struct {
 	// Skills carries, per run, the set that run was offered, resolved from the
 	// run's own pinned configuration snapshot.
 	Skills []RunSkillsExport
+	// Conditions is the same read-only subscription-condition decision projection
+	// `paseka inspect conditions` and the Console serve. An export carries it so an
+	// audit does not depend on the machine that made the decisions.
+	Conditions runs.ConditionDecisions
 }
 
 // ArtifactExport is one inlined comb file for trace export.
@@ -170,6 +174,11 @@ func buildTraceExportData(ctx colony.Context, detail hiveview.TraceDetailView, r
 		Events:     feedItems,
 		Include:    include,
 	}
+	conditions, err := runs.BuildConditionDecisions(ctx.ColonyRoot, detail.TraceID, time.Now().UTC())
+	if err != nil {
+		return TraceExportData{}, err
+	}
+	data.Conditions = conditions
 	if include.Has(IncludeAgentLogs) {
 		data.AgentLogs = resolveAgentLogs(runsView, opts.Transcripts, opts.TranscriptTimeout)
 	}

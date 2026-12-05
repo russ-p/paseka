@@ -1137,6 +1137,16 @@ export interface TopologyEvent {
 	id: string;
 }
 
+/** Mirrors `colony.TopologyCondition`: the predicate behind a conditional edge. */
+export interface TopologyCondition {
+	/** The winning rule's index in the bee's `subscribes` list. */
+	ruleIndex: number;
+	/** Hash of the declared command, never the command itself. */
+	commandHash: string;
+	/** `colony` or `trace`; where the predicate reads. */
+	workspace: string;
+}
+
 /** Mirrors `colony.TopologyEdge`: a subscribe, publish, or invite rule. */
 export interface TopologyEdge {
 	kind: 'subscribe' | 'publish' | 'invite';
@@ -1150,6 +1160,10 @@ export interface TopologyEdge {
 	match?: Record<string, string>;
 	/** An invite chained off another bee's output rather than a fixed role. */
 	beeFrom?: string;
+	/** The rule declares a condition, so the drawn reaction may be a runtime no-op. */
+	conditional?: boolean;
+	/** The predicate identity, present exactly when the edge is conditional. */
+	condition?: TopologyCondition;
 }
 
 /** Mirrors `colony.Topology`, the config-derived EDA projection. */
@@ -1221,6 +1235,74 @@ export interface TraceDetail extends TraceSummary {
 	recentEvents: EventFeedItem[] | null;
 	config?: ConfigManifest;
 	lineage?: ForkLineage;
+}
+
+/** Mirrors `runs.ConditionEvaluationSummary`, the aggregate over one trail's condition verdicts. */
+export interface ConditionEvaluationSummary {
+	total: number;
+	run: number;
+	skip: number;
+	error: number;
+	other?: number;
+	durationMs: number;
+	averageDurationMs: number;
+	minDurationMs: number;
+	maxDurationMs: number;
+	/** `all-skip` or `all-error` when every evaluation reached that verdict. */
+	pattern?: string;
+}
+
+/** Mirrors `runs.ConditionDecision`, one durable subscription-condition admission decision. */
+export interface ConditionDecision {
+	schemaVersion: number;
+	evaluationId: string;
+	evaluatedAt: string;
+	traceId: string;
+	eventId?: string;
+	eventType: string;
+	eventKind?: string;
+	eventAgentId?: string;
+	bee: string;
+	ruleIndex: number;
+	command: string[];
+	commandHash: string;
+	configRef?: string;
+	configRevision?: number;
+	workspace: string;
+	timeoutMs: number;
+	exitCode: number;
+	verdict: string;
+	timedOut?: boolean;
+	signaled?: boolean;
+	signal?: string;
+	durationMs: number;
+	stdoutTail?: string;
+	stderrTail?: string;
+	truncated?: boolean;
+	onError?: string;
+	error?: string;
+}
+
+/** Mirrors `runs.MetricsWarning`, the reason a projection is partial. */
+export interface ConditionWarning {
+	group: string;
+	kind: string;
+	detail: string;
+}
+
+/**
+ * Mirrors `runs.ConditionDecisions`, the exact document
+ * `paseka inspect conditions --json` prints. The Console reads it directly rather
+ * than re-deriving verdicts, so the two surfaces cannot disagree.
+ */
+export interface ConditionDecisions {
+	schemaVersion: number;
+	traceId: string;
+	observedAt: string;
+	summary: ConditionEvaluationSummary;
+	decisions: ConditionDecision[];
+	coverage: string;
+	warnings: ConditionWarning[];
 }
 
 /** Mirrors `trailview.Collection`: runnable trails plus pending fork requests. */

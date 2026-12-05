@@ -34,13 +34,19 @@ type SubscriptionRule struct {
 	// subscription to SIGNAL/trail.work.completed, because that milestone names
 	// the accepted work revision the run studies.
 	Purpose protocol.ExecutionPurpose `yaml:"purpose,omitempty"`
+	// Condition is an optional admission predicate evaluated before the direct
+	// reaction is admitted. It is rejected on task dispatches.
+	Condition *Condition `yaml:"condition,omitempty"`
 }
 
 // DirectReaction is one bee role that reacts directly to an event, with the
-// admission purpose the subscription configured for that reaction.
+// admission purpose the subscription configured for that reaction and the
+// winning rule's identity.
 type DirectReaction struct {
-	Bee     string
-	Purpose protocol.ExecutionPurpose
+	Bee       string
+	Purpose   protocol.ExecutionPurpose
+	RuleIndex int
+	Condition *Condition
 }
 
 // AnalysisReaction reports whether the rule is an explicitly configured
@@ -160,6 +166,9 @@ func (b Bee) ValidateEventRules() error {
 		if err := validateSubscriptionPurpose(sub); err != nil {
 			return fmt.Errorf("colony: bee %q subscribes[%d]: %w", b.Role, i, err)
 		}
+		if err := validateSubscriptionCondition(sub); err != nil {
+			return fmt.Errorf("colony: bee %q subscribes[%d]: %w", b.Role, i, err)
+		}
 	}
 	for i, pub := range b.Publishes {
 		if _, err := pub.EventType(); err != nil {
@@ -215,32 +224,83 @@ func DirectReactions(bees map[string]Bee, evType protocol.EventType, kind string
 	var out []DirectReaction
 	for _, role := range roles {
 		bee := bees[role]
-		var ordinary *SubscriptionRule
-		var analysis *SubscriptionRule
-		for i := range bee.Subscribes {
-			sub := &bee.Subscribes[i]
-			if sub.ResolvedDispatch() != DispatchDirect {
-				continue
-			}
-			if !sub.Matches(evType, kind) {
-				continue
-			}
-			if sub.AnalysisReaction() {
-				analysis = sub
-				break
-			}
-			if ordinary == nil {
-				ordinary = sub
-			}
-		}
-		switch {
-		case analysis != nil:
-			out = append(out, DirectReaction{Bee: role, Purpose: protocol.PurposeAnalysis})
-		case ordinary != nil:
-			out = append(out, DirectReaction{Bee: role, Purpose: protocol.PurposeWork})
+		if reaction, ok := directReactionForBee(bee, evType, kind); ok {
+			reaction.Bee = role
+			out = append(out, reaction)
 		}
 	}
 	return out
+}
+
+// DirectReactionForBee picks the winning direct rule for one Bee. A configured
+// analysis rule wins over an ordinary rule; otherwise the first matching
+// ordinary rule in YAML order wins. The caller sets Bee on the result.
+func DirectReactionForBee(bee Bee, evType protocol.EventType, kind string) (DirectReaction, bool) {
+	return directReactionForBee(bee, evType, kind)
+}
+
+// directReactionForBee picks the winning direct rule for one Bee. A configured
+// analysis rule wins over an ordinary rule; otherwise the first matching
+// ordinary rule in YAML order wins.
+func directReactionForBee(bee Bee, evType protocol.EventType, kind string) (DirectReaction, bool) {
+	ordinaryIndex := -1
+	for i := range bee.Subscribes {
+		sub := &bee.Subscribes[i]
+		if sub.ResolvedDispatch() != DispatchDirect || !sub.Matches(evType, kind) {
+			continue
+		}
+		if sub.AnalysisReaction() {
+			return DirectReaction{
+				Purpose:   protocol.PurposeAnalysis,
+				RuleIndex: i,
+				Condition: cloneCondition(sub.Condition),
+			}, true
+		}
+		if ordinaryIndex < 0 {
+			ordinaryIndex = i
+		}
+	}
+	if ordinaryIndex < 0 {
+		return DirectReaction{}, false
+	}
+	sub := bee.Subscribes[ordinaryIndex]
+	return DirectReaction{
+		Purpose:   protocol.PurposeWork,
+		RuleIndex: ordinaryIndex,
+		Condition: cloneCondition(sub.Condition),
+	}, true
+}
+
+// cloneCondition copies a condition block so a DirectReaction does not alias the
+// registry-backed bee slice.
+func cloneCondition(c *Condition) *Condition {
+	if c == nil {
+		return nil
+	}
+	copied := *c
+	if c.Timeout != nil {
+		timeout := *c.Timeout
+		copied.Timeout = &timeout
+	}
+	if len(c.Env) > 0 {
+		copied.Env = make(map[string]string, len(c.Env))
+		for name, value := range c.Env {
+			copied.Env[name] = value
+		}
+	}
+	return &copied
+}
+
+// validateSubscriptionCondition enforces direct-only conditions and the strict
+// condition schema.
+func validateSubscriptionCondition(sub SubscriptionRule) error {
+	if sub.Condition == nil {
+		return nil
+	}
+	if sub.ResolvedDispatch() != DispatchDirect {
+		return fmt.Errorf("condition is only allowed on a direct subscription")
+	}
+	return ValidateCondition(sub.Condition)
 }
 
 // validateSubscriptionPurpose keeps the configured purpose vocabulary honest.

@@ -69,8 +69,8 @@ func ValidateProcedure(candidateRoot string, policy colony.Colony, work []Proced
 	return err
 }
 
-func validateProcedure(candidateRoot string, policy colony.Colony, work []ProcedureWork, profile ...string) (candidateSkillReport, error) {
-	var report candidateSkillReport
+func validateProcedure(candidateRoot string, policy colony.Colony, work []ProcedureWork, profile ...string) (candidateReport, error) {
+	var report candidateReport
 	root := strings.TrimSpace(candidateRoot)
 	if root == "" {
 		return report, fmt.Errorf("trailconfig: candidate root is required")
@@ -101,13 +101,82 @@ func validateProcedure(candidateRoot string, policy colony.Colony, work []Proced
 	if len(profile) > 0 {
 		selectedProfile = profile[0]
 	}
-	report, err = validateCandidateSkills(root, bees, selectedProfile)
+	skillReport, err := validateCandidateSkills(root, bees, selectedProfile)
 	if err != nil {
 		return report, err
 	}
+	report.SkillWarnings = skillReport.Warnings
+	conditionReport, err := validateCandidateConditions(root, bees)
+	if err != nil {
+		return report, err
+	}
+	report.ConditionWarnings = conditionReport.Warnings
 	for _, item := range work {
 		if err := validateProcedureWork(candidate, bees, item); err != nil {
 			return report, err
+		}
+	}
+	return report, nil
+}
+
+// candidateReport carries the non-fatal findings of candidate validation.
+// Disabled skills and condition scripts outside the configuration root are
+// reported rather than turning a usable candidate into a refusal.
+type candidateReport struct {
+	SkillWarnings     []string
+	ConditionWarnings []string
+}
+
+// candidateConditionReport carries the non-fatal condition findings only.
+type candidateConditionReport struct {
+	Warnings []string
+}
+
+// validateCandidateConditions proves that every condition script a candidate
+// bee names under the configuration root is present in the candidate snapshot.
+// A missing script is a refusal: the subscription would otherwise point at a
+// predicate that did not travel. A path outside the root is a finding, because
+// it is not portable configuration even though the current machine can run it.
+func validateCandidateConditions(root string, bees map[string]colony.Bee) (candidateConditionReport, error) {
+	var report candidateConditionReport
+	for _, role := range sortedBeeRoleNames(bees) {
+		bee := bees[role]
+		for i, sub := range bee.Subscribes {
+			if sub.Condition == nil {
+				continue
+			}
+			refs, err := colony.ConditionScriptReferences(sub.Condition, root)
+			if err != nil {
+				return report, fmt.Errorf("trailconfig: candidate bee %q subscribes[%d]: condition: %w", role, i, err)
+			}
+			for _, ref := range refs {
+				if !ref.Pinned {
+					report.Warnings = append(report.Warnings, fmt.Sprintf(
+						"candidate: bee %q subscribes[%d]: condition script %q resolves outside the configuration root and is not carried by the snapshot",
+						role, i, ref.Argument,
+					))
+					continue
+				}
+				info, err := os.Stat(ref.Path)
+				if err != nil {
+					if os.IsNotExist(err) {
+						return report, fmt.Errorf(
+							"trailconfig: candidate bee %q subscribes[%d]: condition script %q is missing from the candidate snapshot",
+							role, i, ref.Argument,
+						)
+					}
+					return report, fmt.Errorf(
+						"trailconfig: candidate bee %q subscribes[%d]: condition script %q cannot be inspected: %w",
+						role, i, ref.Argument, err,
+					)
+				}
+				if !info.Mode().IsRegular() {
+					return report, fmt.Errorf(
+						"trailconfig: candidate bee %q subscribes[%d]: condition script %q is not a regular file",
+						role, i, ref.Argument,
+					)
+				}
+			}
 		}
 	}
 	return report, nil

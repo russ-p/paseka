@@ -29,6 +29,9 @@ flowchart LR
   B_scout -->|publish| E_SIGNAL_task_ready
   E_MUTATION_code_proposal_isolated -->|subscribe direct| B_builder
   E_MUTATION_code_proposal_isolated -->|subscribe direct| B_guard
-  E_SIGNAL_feature_requested -->|subscribe direct| B_scout
+  E_SIGNAL_feature_requested -.->|subscribe direct conditional| B_scout
   E_SIGNAL_task_ready -->|subscribe task| B_builder
   E_SIGNAL_task_ready -->|subscribe task implicit| B_drone
+  subgraph legend [Legend]
+    L_conditional["dotted subscribe edge: condition may skip at runtime"]
+  end

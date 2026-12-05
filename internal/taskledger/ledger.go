@@ -66,6 +66,10 @@ const (
 	// be recovered. It stays visible as evidence and is never treated as
 	// runnable.
 	PendingDispatchUnresolved PendingDispatchStatus = "unresolved"
+	// PendingDispatchSkipped marks a deferred direct reaction that resolution
+	// proved irrelevant: its stored condition verdict was false, or the Bee no
+	// longer subscribes to the source event. It is terminal and never active.
+	PendingDispatchSkipped PendingDispatchStatus = "skipped"
 )
 
 // Active reports whether deferred work still awaits admission.
@@ -92,6 +96,23 @@ type PendingDispatch struct {
 	// or from goal work to a closing round.
 	Purpose    protocol.ExecutionPurpose `json:"purpose,omitempty"`
 	AnalysisOf string                    `json:"analysisOf,omitempty"`
+	// Condition remembers the subscription verdict that admitted a direct
+	// reaction before it was deferred. A legacy entry has no condition record
+	// and is evaluated on resume.
+	Condition *PendingCondition `json:"condition,omitempty"`
+}
+
+// PendingCondition is the durable admission evidence for a deferred direct
+// reaction. Verdict is the effective verdict after on_error (`run` or `skip`),
+// so resume never re-runs the predicate against a world that may have moved.
+// RuleIndex, CommandHash, ConfigRef, and ConfigRevision explain which pinned
+// configuration produced it.
+type PendingCondition struct {
+	Verdict        string `json:"verdict"`
+	RuleIndex      int    `json:"ruleIndex"`
+	CommandHash    string `json:"commandHash,omitempty"`
+	ConfigRef      string `json:"configRef,omitempty"`
+	ConfigRevision int    `json:"configRevision,omitempty"`
 }
 
 // TraceSnapshot is the aggregated task ledger for one trace.

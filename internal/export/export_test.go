@@ -1460,8 +1460,9 @@ func TestExportConfigIncludeOmitsPrivateInputsAndReportsThem(t *testing.T) {
 
 	pasekaDir := filepath.Join(repo, ".paseka")
 	files := map[string]string{
-		".paseka/colony.yaml":        "slug: export-test\n",
-		".paseka/prompts/builder.md": "public prompt body\n",
+		".paseka/colony.yaml":              "slug: export-test\n",
+		".paseka/prompts/builder.md":       "public prompt body\n",
+		".paseka/conditions/diff-large.sh": "#!/bin/sh\nexit 0\n",
 	}
 	for rel, content := range files {
 		path := filepath.Join(repo, filepath.FromSlash(rel))
@@ -1515,6 +1516,8 @@ func TestExportConfigIncludeOmitsPrivateInputsAndReportsThem(t *testing.T) {
 		"## Configuration",
 		manifest.ActiveConfigRef,
 		"public prompt body",
+		".paseka/conditions/diff-large.sh",
+		"#!/bin/sh\nexit 0",
 		"home/skills/secret/SKILL.md",
 		"omitted: private configuration input is not exported",
 		"Export omissions",
@@ -1616,5 +1619,95 @@ func TestExportHeaderCarriesAdmissionAndPending(t *testing.T) {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("html export missing %q", want)
 		}
+	}
+}
+
+// writeExportConditionDecision seeds one skip so the export has the same durable
+// record `paseka inspect conditions` projects.
+func writeExportConditionDecision(t *testing.T, repo, traceID string) {
+	t.Helper()
+	decision := runs.ConditionDecision{
+		SchemaVersion:  runs.ConditionSchemaVersion,
+		EvaluationID:   "cond-export-skip",
+		EvaluatedAt:    time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
+		TraceID:        traceID,
+		EventID:        "evt-proposal",
+		EventType:      "MUTATION",
+		EventKind:      "code.proposal.isolated",
+		EventAgentID:   "agent-producer",
+		Bee:            "presenter",
+		RuleIndex:      2,
+		Command:        []string{"sh", ".paseka/conditions/diff-large.sh"},
+		CommandHash:    "sha256:abc123",
+		ConfigRef:      "sha256:config",
+		ConfigRevision: 4,
+		Workspace:      "trace",
+		TimeoutMs:      10000,
+		ExitCode:       1,
+		Verdict:        "skip",
+		DurationMs:     42,
+		StderrTail:     "diff is 120 lines, below the threshold",
+		OnError:        "run",
+	}
+	if _, err := runs.WriteConditionDecision(repo, decision, nil, []byte(decision.StderrTail+"\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportCarriesConditionDecisions(t *testing.T) {
+	ctx, repo := setupExportColony(t)
+	traceID := "trace-condition-export"
+	writeCompletedRun(t, repo, traceID, time.Now().UTC().Add(-time.Minute), nil)
+	writeExportConditionDecision(t, repo, traceID)
+
+	for _, format := range []Format{FormatMarkdown, FormatHTML} {
+		t.Run(string(format), func(t *testing.T) {
+			out, err := ExportTrace(ctx, Options{TraceID: traceID, OutputDir: t.TempDir(), Format: format})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(body)
+			for _, want := range []string{
+				"Condition decisions",
+				"presenter",
+				"MUTATION",
+				"code.proposal.isolated",
+				"rule 2",
+				"skip",
+				"exit 1",
+				"42ms",
+				"diff is 120 lines, below the threshold",
+			} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("%s export missing %q:\n%s", format, want, text)
+				}
+			}
+		})
+	}
+}
+
+func TestExportStatesNoConditionDecisionsExplicitly(t *testing.T) {
+	ctx, repo := setupExportColony(t)
+	traceID := "trace-no-condition-export"
+	writeCompletedRun(t, repo, traceID, time.Now().UTC().Add(-time.Minute), nil)
+
+	for _, format := range []Format{FormatMarkdown, FormatHTML} {
+		t.Run(string(format), func(t *testing.T) {
+			out, err := ExportTrace(ctx, Options{TraceID: traceID, OutputDir: t.TempDir(), Format: format})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(body), "No condition decisions recorded for this trail.") {
+				t.Fatalf("%s export lacks the explicit empty state:\n%s", format, body)
+			}
+		})
 	}
 }
