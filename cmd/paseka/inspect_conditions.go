@@ -100,10 +100,7 @@ func printConditionDecision(w io.Writer, d runs.ConditionDecision) {
 	if flags := conditionDecisionFlags(d); flags != "" {
 		fmt.Fprintf(w, "    flags: %s\n", flags)
 	}
-	if d.EventType != "" || d.EventID != "" || d.EventKind != "" || d.EventAgentID != "" {
-		fmt.Fprintf(w, "    event: %s %s id=%s agent=%s\n",
-			orNone(d.EventType), orNone(d.EventKind), orNone(d.EventID), orNone(d.EventAgentID))
-	}
+	printConditionEvent(w, d)
 	fmt.Fprintf(w, "    bee: %s rule: %d\n", orNone(d.Bee), d.RuleIndex)
 	if len(d.Command) > 0 || d.CommandHash != "" {
 		fmt.Fprintf(w, "    command: %s (hash %s)\n", strings.Join(d.Command, " "), orNone(d.CommandHash))
@@ -118,6 +115,14 @@ func printConditionDecision(w io.Writer, d runs.ConditionDecision) {
 	if strings.TrimSpace(d.Error) != "" {
 		fmt.Fprintf(w, "    error: %s\n", strings.TrimSpace(d.Error))
 	}
+}
+
+func printConditionEvent(w io.Writer, d runs.ConditionDecision) {
+	if d.EventType == "" && d.EventID == "" && d.EventKind == "" && d.EventAgentID == "" {
+		return
+	}
+	fmt.Fprintf(w, "    event: %s %s id=%s agent=%s\n",
+		orNone(d.EventType), orNone(d.EventKind), orNone(d.EventID), orNone(d.EventAgentID))
 }
 
 func conditionDecisionFlags(d runs.ConditionDecision) string {
