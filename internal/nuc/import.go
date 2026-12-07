@@ -357,10 +357,14 @@ func writeColonyFile(path string, data []byte, force, dryRun bool) (fileAction, 
 }
 
 func writeColonyFileMode(path string, data []byte, force, dryRun bool, mode os.FileMode) (fileAction, error) {
-	_, err := os.Stat(path)
-	exists := err == nil
-	if err != nil && !os.IsNotExist(err) {
+	exists, err := colonyFileExists(path)
+	if err != nil {
 		return "", err
+	}
+
+	action := actionCreated
+	if exists {
+		action = actionOverwritten
 	}
 
 	if exists && !force {
@@ -368,25 +372,38 @@ func writeColonyFileMode(path string, data []byte, force, dryRun bool, mode os.F
 	}
 
 	if dryRun {
-		if exists {
-			return actionOverwritten, nil
-		}
-		return actionCreated, nil
+		return action, nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := writeFileMode(path, data, mode); err != nil {
 		return "", err
+	}
+	return action, nil
+}
+
+// colonyFileExists reports whether path exists, treating only a missing file as
+// a non-existence rather than an error.
+func colonyFileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+// writeFileMode creates path's parent directory, writes data, then applies mode
+// so an existing file's permissions are replaced rather than masked.
+func writeFileMode(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
 	}
 	if err := os.WriteFile(path, data, mode); err != nil {
-		return "", err
+		return err
 	}
-	if err := os.Chmod(path, mode); err != nil {
-		return "", err
-	}
-	if exists {
-		return actionOverwritten, nil
-	}
-	return actionCreated, nil
+	return os.Chmod(path, mode)
 }
 
 func appendAction(res *ImportResult, action fileAction, path string) {
