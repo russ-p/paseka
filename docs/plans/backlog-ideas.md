@@ -54,6 +54,14 @@ How work enters the colony and how the colony asks its beekeeper. The CLI, Queen
 - **Why deferred:** Colony config and prompts rather than platform code, but the claim semantics (one item per tick, supersession, write-back into a hand-maintained file such as `docs/plans/backlog.md`) need the same safety argument the archivist entry already makes, and refactor-tick is the only live instance — too specialized to prove the general shape.
 - **Revisit when:** A second standing trail wants the claim-one-and-finish pattern (backlog grooming, dependency sweeps), or refactor-tick's target selection is demonstrably reusable as-is.
 
+#### A direct review-note sweep for trails without deferral artifacts
+
+- **Kind:** idea
+- **Source:** planning (hand-off triage Standing Trail, `trail-handoff`; the source note asked for `review.note` from `trail-events.ndjson` to be harvested too)
+- **Summary:** The `handoff-triage` tick harvests curated deferral artifacts only (`next-steps.md` from closing rounds, `audit.md` from Archivist runs), so a trail that never had a closing round (below the `min_work_tasks` predicate) and never drew an Archivist run leaves its guard `review.note`s unharvested — they stay in `trail-events.ndjson` and die with `paseka purge --runs`. A sweep would extract unresolved review notes from finished trails that have no deferral artifact: medium/low-severity notes that no rework task consumed and no closing round recorded as closed.
+- **Why deferred:** "Unresolved" is not derivable from raw events without re-implementing the curation Trail Guard and the Archivist already do per trail, so an unfiltered sweep would re-surface every note a rework fixed, and the curated artifacts already cover the trails that produce most notes.
+- **Revisit when:** a guard note evaporates that no artifact recorded — for example a hotfix trail's medium note is discovered missing only after `purge --runs` killed its comb.
+
 ### Nuc marketplace
 
 The catalog shipped as [guide/marketplace](../guide/marketplace.md) — generated packs under `docs/nucs/` plus the Hivewright adoption procedure. What is held here is what v1 deliberately left open.

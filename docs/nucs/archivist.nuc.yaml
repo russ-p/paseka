@@ -772,6 +772,46 @@ spec:
             kind: feature.requested
             title: "{{.Title}}"
             body: "{{.Body}}"
+        handoff-triage: |
+            # Standing Trail that harvests deferred work from finished trails into one
+            # hand-off document.
+            #
+            # Closing rounds write `next-steps.md` and Archivist audits write `audit.md`
+            # into trail combs — gitignored machine-local files that `paseka purge --runs`
+            # deletes. The "wants a Beekeeper decision" and "nice to have" items in them
+            # evaporate with the comb unless something collects them. One tick = one
+            # harvest pass: Curator Bee scans the combs for sources that changed,
+            # appends the new items to the standing comb's `handoff.md`, and records the
+            # pass. Dedup is checkpoint + document, so a batch tick amortizes attention
+            # better than a subscription per finished trail.
+            #
+            # The Beekeeper reviews `handoff.md` in Console Artifacts and takes items by
+            # hand: a bloom via a cue, or a commit into the colony's durable backlog.
+            # Promotion stays human — the tick never dispatches and never edits git files.
+            #
+            # Paseka ships no scheduler: tick it from systemd, cron, or by hand.
+            #
+            #   paseka cue run handoff-triage "tick $(date -I)" -C /path/to/colony
+            #
+            # A second tick is refused while the previous one is still open, so an
+            # overlapping timer cannot dispatch two harvests at once.
+            description: Harvest deferred trail findings into the hand-off document
+            emit: task
+            bee: curator
+            intent: handoff-triage
+            review: none
+            autorun: true
+            standing:
+              trace: trail-handoff
+              # One dispatch per tick plus room for a retried tick.
+              stipend: 3
+            title: "Hand-off triage: {{.Title}}"
+            body: |
+              {{.Body}}
+
+              Harvest new deferred findings into handoff.md. Never edit code on this
+              trail, and never promote an item into the durable backlog: taking an item
+              is the Beekeeper's.
         hotfix: |
             description: Urgent fix via builder (small honey reserve)
             emit: task

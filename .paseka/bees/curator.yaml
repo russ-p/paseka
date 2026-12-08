@@ -1,0 +1,35 @@
+# One harvest tick of the hand-off triage procedure (cue `handoff-triage`).
+#
+# The tick scans finished trails' comb artifacts for deferred work —
+# `next-steps.md` from closing rounds, `audit.md` from Archivist runs — and
+# appends the items that are new since the last pass to the standing comb's
+# `handoff.md`, one document the Beekeeper reviews and drains by hand. It
+# runs on the colony root because a Standing Trail observes and records:
+# promotion into the durable backlog is the Beekeeper's, and the tick never
+# dispatches blooms.
+role: curator
+adapter: cursor
+prompt_template: curator.md
+intents:
+  - handoff-triage
+default_intent: handoff-triage
+params:
+  model: thinker
+  yolo: true
+worktree: false
+skills:
+  - paseka-event-emit
+subscribes:
+  - type: SIGNAL
+    kind: task.ready
+    dispatch: task
+publishes:
+  - type: INSIGHT
+    kind: context.note
+# A tick that does not record itself is a tick nobody can audit.
+completion_contract:
+  required:
+    - type: INSIGHT
+      kind_one_of:
+        - context.note
+      count: 1

@@ -20,6 +20,7 @@ a reviewable, revertible commit like any other colony change.
 | [archivist](https://russ-p.github.io/paseka/nucs/archivist.nuc.yaml) | The read-only Archivist Bee: audits a finished trail offline (runs, tasks, verdicts, deferred work, merge lag) and drafts backlog entries, a chronicle, or one skill proposal into the trail comb | `jq`, `git`; manual launch only | `params.model` alias, `adapter` | `paseka nuc import https://russ-p.github.io/paseka/nucs/archivist.nuc.yaml` |
 | [self-improving](https://russ-p.github.io/paseka/nucs/self-improving.nuc.yaml) | The Archivist **plus** the `retrospective` skill — one command resolves a finished trail's work completion and starts the analysis run that proposes a procedure from it | the same, plus `sh`; recent runtime (`--purpose analysis`) | the same | `paseka nuc import https://russ-p.github.io/paseka/nucs/self-improving.nuc.yaml` |
 | [trail-guard](https://russ-p.github.io/paseka/nucs/trail-guard.nuc.yaml) | The closing-round reviewer: audits the accumulated change set as a whole, files cheap follow-up tasks that hold the merge gate, writes the follow-up artifact and the merge copy | the closing-phase runtime, and a [check gate](bee-config.md) on the builder role so proposal records carry a verdict | the same, plus the adapted wording (§4) | `paseka nuc import https://russ-p.github.io/paseka/nucs/trail-guard.nuc.yaml` |
+| [handoff](https://russ-p.github.io/paseka/nucs/handoff.nuc.yaml) | The hand-off triage standing procedure: a Curator Bee tick that harvests deferred findings from finished trail combs (closing-round `next-steps.md`, archivist `audit.md`) into one `handoff.md` parking lot the Beekeeper reviews and drains by hand — promotion into the durable backlog stays human, and the tick never dispatches | `find`, `xargs`, `sha256sum`; a standing-cue runtime ([spec 028](../specs/028-standing-trails.md)); finished trails that write deferral artifacts (the `trail-guard` and `archivist` packs produce them) | `params.model` alias, `adapter`, the standing trace id `trail-handoff` | `paseka nuc import https://russ-p.github.io/paseka/nucs/handoff.nuc.yaml` |
 
 The `self-improving` pack carries the notice-and-understand half of the
 [self-improving loop](self-improving-colonies.md); the full loop — fork probes, comparison,
@@ -49,7 +50,8 @@ procedure. A Beekeeper can follow the same steps by hand.
 
 1. **Match the problem, not the name.** Read each pack's «What you get» and ask which problem the
    Colony actually has: trails whose lessons evaporate (archivist), a loop to turn lessons into
-   procedures (self-improving), or merge gates that approve incoherent change sets (trail-guard).
+   procedures (self-improving), merge gates that approve incoherent change sets (trail-guard), or
+   deferred findings scattered across finished combs with no one place to review them (handoff).
    When no pack matches, say so — an import that solves no felt problem is noise in `.paseka/`.
 2. **Dry-run, then import.** `paseka nuc import <url> --dry-run -v`, review the plan, then import
    without `--dry-run`. Existing files are skipped; nothing is merged field-by-field.

@@ -41,6 +41,14 @@ echo "wrote $out/archivist.nuc.yaml"
   -o "$out/self-improving.nuc.yaml"
 echo "wrote $out/self-improving.nuc.yaml"
 
+# handoff is colony-native: the curator prompt names only platform layout
+# (.paseka/runs/<trailId>/artifacts/…) and standard tools, so the pack
+# regenerates from the live colony.
+"$bin" nuc export --bees curator --cues handoff-triage --name handoff \
+  --description "The hand-off triage standing procedure: a Curator Bee tick that harvests deferred findings from finished trail combs (next-steps.md from closing rounds, audit.md from archivist runs) into one handoff.md parking lot the Beekeeper reviews and drains by hand. Promotion into the durable backlog stays human; the tick never dispatches. Requires find, xargs, and sha256sum; review params.model after import." \
+  -o "$out/handoff.nuc.yaml"
+echo "wrote $out/handoff.nuc.yaml"
+
 # trail-guard is the adapted pack: this script must never silently regenerate
 # it from the source colony's repo-specific wording.
 if [ ! -f "$out/trail-guard.nuc.yaml" ]; then

@@ -1,12 +1,12 @@
 # Use cases: the reference colony
 
-> This repository is its own first user: the [`.paseka/`](../../.paseka/) directory at the repo root is a complete colony that builds Paseka with Paseka. The four walkthroughs below are that colony's recurring situations, assembled from committed configuration only — every role, cue, prompt template, and policy named here is a file you can read.
+> This repository is its own first user: the [`.paseka/`](../../.paseka/) directory at the repo root is a complete colony that builds Paseka with Paseka. The five walkthroughs below are that colony's recurring situations, assembled from committed configuration only — every role, cue, prompt template, and policy named here is a file you can read.
 
 Each section is one situation end to end: how it starts, which events carry it, where a human decides, and how it lands. Field-level rules live elsewhere — [bee config](bee-config.md), [bee routing](../reference/bee-routing.md), [task ledger](../reference/task-ledger.md) — and the vocabulary is in the [glossary](../idea/glossary.md).
 
 ## 1. The cast
 
-All bees in this colony use the `cursor` adapter; `model_aliases` in [`colony.yaml`](../../.paseka/colony.yaml) map a profile name to a model. Every role carries exactly one skill, `paseka-event-emit` (§5).
+All bees in this colony use the `cursor` adapter; `model_aliases` in [`colony.yaml`](../../.paseka/colony.yaml) map a profile name to a model. Every role carries exactly one skill, `paseka-event-emit` (§6).
 
 | Role | Config | Profile | Job in these flows |
 | ---- | ------ | ------- | ------------------ |
@@ -17,7 +17,8 @@ All bees in this colony use the `cursor` adapter; `model_aliases` in [`colony.ya
 | Receiver | [`bees/receiver.yaml`](../../.paseka/bees/receiver.yaml) | builder | Commits accepted work, publishes `task.completed` |
 | Trail Guard | [`bees/trail-guard.yaml`](../../.paseka/bees/trail-guard.yaml) | reviewer | The closing round: reviews the whole trail before the merge gate |
 | Nurse | [`bees/nurse.yaml`](../../.paseka/bees/nurse.yaml) | builder | One hygiene tick of the refactor Standing Trail (§4) |
-| Archivist | [`bees/archivist.yaml`](../../.paseka/bees/archivist.yaml) | thinker | Reads finished trails; proposes skills and audits (§5) |
+| Archivist | [`bees/archivist.yaml`](../../.paseka/bees/archivist.yaml) | thinker | Reads finished trails; proposes skills and audits (§6) |
+| Curator | [`bees/curator.yaml`](../../.paseka/bees/curator.yaml) | thinker | One harvest tick of the hand-off Standing Trail (§5) |
 
 Three more roles exist outside these flows: Hivewright edits colony config at the repo root, Main Guard reviews those root proposals, and Probe checks adapter health.
 
@@ -174,7 +175,39 @@ Why this shape:
 
 One caveat worth repeating: `paseka purge --runs` deletes standing checkpoints with the rest of `.paseka/runs/`. Facts the colony must keep belong in git (`docs/`, the tracker), not in the comb.
 
-## 5. Skills evolution: the Archivist
+## 5. Standing trail: hand-off triage (Curator)
+
+Every finished trail leaves deferred work behind. Closing rounds write `next-steps.md` — everything that "wants a Beekeeper decision" or is "merely nice to have" — and Archivist audits write `audit.md` (backlog candidates) into trail combs: gitignored files that `paseka purge --runs` deletes. Handing those items off used to be a manual pass over every artifact. The deferral is written where it was found; the queue is now a derivative, harvested on a schedule.
+
+The procedure is the [`handoff-triage` cue](../../.paseka/cues/handoff-triage.yaml) bound to a **Standing Trail**, the same shape as refactor-tick above:
+
+```yaml
+standing:
+  trace: trail-handoff
+  stipend: 3      # one dispatch per tick plus room for a retried tick
+```
+
+```bash
+paseka cue run handoff-triage "tick $(date -I)"
+```
+
+**The tick (Curator).** Curator runs on the colony root (`worktree: false`) and observes and records only ([`prompts/curator.md`](../../.paseka/prompts/curator.md)):
+
+1. Reads `checkpoint.json` and the whole current `handoff.md` from the standing comb (`.paseka/runs/trail-handoff/artifacts/`). The Beekeeper's edits to the document are the truth the tick never undoes.
+2. Scans every trail comb for `next-steps.md`, `audit.md`, and `backlog-draft.md`, skipping files whose content hash is unchanged since the last pass.
+3. Extracts only the deferral sections — never "Filed this round", which are already ledger tasks — skips items whose artifact says they were already recorded in the repository, and dedups the rest against the checkpoint and the whole document.
+4. Appends the new items under their trail's heading (append-only) and updates the checkpoint atomically (temp file, then replace).
+5. Publishes exactly one `INSIGHT/context.note` — `handoff tick added=2 total=17 …`, or `idle` when nothing new was found: a tick that does not record itself is a tick nobody can audit. A quiet tick changes nothing else, so quiet days stay quiet.
+
+**The human half.** `handoff.md` is a parking lot, not a queue: the tick never dispatches and never edits git files. The Beekeeper reviews the document in Console Artifacts and takes items by hand — a bloom via [`feature`](../../.paseka/cues/feature.yaml) or [`spec-plan`](../../.paseka/cues/spec-plan.yaml), or a commit into `docs/plans/backlog*.md`. Promotion stays human for the same reason `skills approve` does: an LLM rewriting a hand-maintained file unsupervised can drop existing items.
+
+Why this shape:
+
+- **Batch, not subscription.** A retro after every finished trail trains the Beekeeper to ignore retrospectives ([self-improving colonies in practice](self-improving-colonies.md) §6); a batch tick with checkpoint dedup amortizes attention instead. The per-trail trigger (`SIGNAL/trail.work.completed`) exists — this colony has not wired it.
+- **No platform surface.** Everything is shipped primitives: a standing cue, a tick bee, comb checkpoints, Console artifact preview. When comb loss to `purge --runs` or a second colony wanting the flow becomes real pain, the answers already have names — Honeycomb ([spec 028](../specs/028-standing-trails.md) out-of-scope) and the [`handoff` nuc pack](marketplace.md#1-catalog).
+- **Review notes reach the parking lot through the auditors.** Guard `review.note`s are transient verdicts of work in flight: trail-guard's closing artifact records which ones were filed, closed, or deferred, and the Archivist's audit does the same per task. The tick harvests those curated artifacts rather than re-deriving resolution from raw events.
+
+## 6. Skills evolution: the Archivist
 
 The newest flow, partially shipped: the colony turns what a finished trail taught it into a reusable procedure — and a human decides whether it becomes one.
 
@@ -219,7 +252,7 @@ Or refuse: `paseka skills reject trace-abc123/<name> --reason "…"` — termina
 - fork probes and control arms to test a candidate procedure before promoting it;
 - skill revisions — a proposal whose name is already installed ([spec 053](../specs/053-skill-revisions.md), draft).
 
-## 6. Where to go next
+## 7. Where to go next
 
 | Goal | Doc |
 | ---- | --- |

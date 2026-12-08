@@ -2,6 +2,16 @@
 
 Shipped features worth calling out. Design records live under `docs/specs/` in the repo (not published on the docs site) — see [Specs index](specs-index.md).
 
+## 2026-12 — Hand-off triage Standing Trail and the `handoff` nuc
+
+Deferred findings no longer evaporate with the combs they were written in. A new `handoff-triage` Forage Cue binds a second Standing Trail, `trail-handoff`, and a new Curator Bee tick that harvests deferral artifacts from finished trails — closing-round `next-steps.md` and Archivist `audit.md` — into one `handoff.md` parking lot, deduplicated against a comb checkpoint and the document itself. A batch tick amortizes attention where a per-trail subscription would train the Beekeeper to ignore retrospectives. The document is a parking lot, not a queue: the tick observes and records, and promotion into the durable backlog (a bloom via a cue, or a backlog commit) stays with the Beekeeper, the same way skill activation does.
+
+- **The procedure is colony config only.** No platform surface was added: a standing cue, a tick bee with a one-note completion contract, comb checkpoints, and Console Artifacts preview are all shipped primitives ([spec 028](../specs/028-standing-trails.md)).
+- **The practice travels.** `docs/nucs/handoff.nuc.yaml` exports the Curator, its prompt, and the cue — the prompt names only platform layout and standard tools, so `scripts/gen-nucs.sh` regenerates the pack from the live colony.
+
+- Canonical: [Use cases](../guide/use-cases.md#5-standing-trail-hand-off-triage-curator), [Marketplace](../guide/marketplace.md#1-catalog)
+- Deferred from that work: a direct `review.note` sweep for trails without deferral artifacts — see [Ideas](backlog-ideas.md).
+
 ## 2026-12 — Nuc marketplace: importable practice packs
 
 The reference colony's practices are now published as importable Nuc packs. `docs/nucs/` holds `archivist` (the read-only trail auditor), `self-improving` (the Archivist plus the new `retrospective` skill), and `trail-guard` (the closing-round reviewer, exported with deliberately generic gate wording), each importable by URL because the documentation site serves the pack files — `paseka nuc import https://russ-p.github.io/paseka/nucs/archivist.nuc.yaml`. The catalog, the Hivewright adoption procedure (dry-run, adapt the model alias, prove on one trail, commit or drop), and the maintenance steps live in a new [Marketplace](../guide/marketplace.md) guide, wired into the agent index and the `llms-full.txt` corpus so a Hivewright Bee finds it through the documentation it already reads.
