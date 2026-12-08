@@ -62,6 +62,18 @@ Follow-ups from [050-trail-attention-state](../specs/050-trail-attention-state.m
 - **Why deferred:** The resolved id is what an operator acts on; a second, near-duplicate model value on every run row and export is noise until the alias tables change often enough that "which key was it" becomes a real question.
 - **Revisit when:** An alias's target has been edited at least once and a run has been read after that edit, i.e. the resolution genuinely cannot be explained by the current config.
 
+### Doctor diagnostics
+
+`paseka doctor` is the first surface an operator scans, so every acknowledged line it prints costs attention on the runs where a real advisory appears. Colony-side feedback from the fizman deployment is the source of both items below.
+
+#### Doctor cannot be told that a warning is expected
+
+- **Kind:** follow-up
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 5; profile `pi-opencodego` on the homelab deployment
+- **Summary:** On that colony `paseka doctor` prints nine acknowledged lines on every run: seven `bee "<role>": adapter pi has no yolo equivalent (params.yolo ignored)` because the colony YAMLs carry `yolo: true` from a cursor profile, one `adapter claude: api_key_env "ANTHROPIC_API_KEY" is not set` for an adapter no bee uses, one `profile "pi-opencodego" skipped command bee shell-local`, plus a permanent `bee "hivewright": publishes code.proposal.root with no matching direct subscriber` advisory — and a comment in the profile file asks humans to ignore them. Add a downgrade mechanism that keeps `--strict` honest: a per-profile (or colony) `acknowledged_warnings` list matched by a stable warning id, and one grouped line per distinct warning (`7 bees: params.yolo ignored by adapter pi`) instead of one per bee. Anything acknowledged must stay visible under `--strict` and in `--json`.
+- **Why deferred:** The noise has a working workaround, each warning is individually correct, and the ack list needs warning identities the reporter does not have — today a warning is a formatted string with the bee name interpolated, so the message set must become structured before it can be acknowledged by id.
+- **Revisit when:** A real advisory is missed in doctor output, or another colony lands on a profile whose warnings are all expected.
+
 ### Task ledger
 
 #### Task retry with edit
@@ -79,6 +91,38 @@ Follow-ups from [050-trail-attention-state](../specs/050-trail-attention-state.m
 - **Summary:** Compact completed standing tick tasks in the ledger snapshot, or a Console “ticks” subset, after months of daily cue runs.
 - **Why deferred:** Spec 028 accepted ledger growth for MVP; boards stay usable in the first weeks without a rolling window.
 - **Revisit when:** Operators keep a year of ticks and Console/task list becomes noisy.
+
+#### No `task cancel` or `task skip` verb
+
+- **Kind:** follow-up
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 2; incident trail `trace-01a25159ee8ae7f4` (2026-12-07)
+- **Summary:** Retiring a planned task an operator decides not to run still requires hand-building a `SIGNAL/task.status` envelope: the incident's dead `fix-01`/`fix-02` entries were cancelled with a raw `paseka signal --payload '{"kind":"task.status","taskId":"…","status":"cancelled",…}'`, because `paseka task --help` offers only create/list/show/start/retry and a new operator has no path at all. Add `paseka task cancel` and `paseka task skip` (`--trace`, `--task`, required `--reason`), wrapping the signal with argument validation, the same ledger CAS `task start`/`task retry` use, and the reason stored as the human summary; expose the same action on the Console task row, where a dead task is first noticed.
+- **Why deferred:** The emergency that exposed it — a plan parked on an unsatisfiable `dependsOn` — now has `paseka task repair` (commit `cc799378`, 2026-12-08), which drops the impossible edges and restores eligibility, so cancellation is no longer the only recovery. A cancel verb needs decisions that repair did not: whether any operator may cancel a task or only the filing agent, what the scheduler does with a planned dependent of a cancelled task (`doctor` already warns; `task repair` drops the edge, which is the wrong intent when the dependency was retired on purpose), and whether cancel and skip are one action or two on the Console row.
+- **Revisit when:** An operator reaches for `paseka signal` to retire a planned task again, or a deliberately cancelled dependency leaves a dependent planned task with no honest CLI path.
+
+### Event validation and emit
+
+The producers' gate is `paseka event validate` / `event emit`; what it accepts decides what reaches the bus and the ledger. Its known silent-acceptance defect lives in [Bugs](backlog-bugs.md#an-unknown-taskstatus-value-is-accepted-and-silently-ignored).
+
+#### `event emit` reports a payload-only object as a schema failure
+
+- **Kind:** follow-up
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 4
+- **Summary:** `paseka event emit --stdin` reads a full envelope, so piping a payload-only object such as `{"kind":"context.note","note":"…"}` fails with `schema_validation_failed: traceId/type/payload required` — technically true and practically misleading, because it sends the caller to "fix" fields the caller never meant to send. When the input lacks all three envelope fields but carries `kind` (or `payload`-shaped content), the error should name the actual mistake and the fix: "payload-only object — emit reads the whole envelope; wrap it in {traceId, agentId, type, payload} or use the `paseka-event-emit` skill's `scripts/emit.sh`". Keep the per-field details for a real envelope that is missing one. `event validate` shares the parse path, so the heuristic lands once.
+- **Why deferred:** The `paseka-event-emit` skill ships `scripts/emit.sh` and documents the trap, so a bee that read its skill never hits it — the cost lands on ad-hoc emits and newly imported packs. Changing the message changes string assertions, and the heuristic needs a rule for a payload that legitimately owns a `kind` field.
+- **Revisit when:** A bee or imported pack hits the misleading message again, or emit error text is being edited for another reason.
+
+### Nuc marketplace
+
+Packs are generated from the reference colony and imported elsewhere; the v1 scope decisions live in [Ideas](backlog-ideas.md#nuc-marketplace) and the catalog in the [Marketplace guide](../guide/marketplace.md).
+
+#### `nuc export` ships every partial in the source colony
+
+- **Kind:** follow-up
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 6; import `9e21c825` of `docs/nucs/handoff.nuc.yaml`
+- **Summary:** `internal/nuc/export.go` copies the whole `.paseka/prompts/_partials/` directory into a pack. Importing `handoff` wrote 24 files, 12 of them partials — `archivist-*` (four), `artifacts-review-comments`, `builder-emit-insight`, `guard-emit-insight`, `hivewright-emit-insight`, `scout-emit-survey`, `standing-checkpoint`, `watch-intent-tick` — and the pack's only prompt (`curator.md`) renders none of them; `watch-intent-tick` is the one file that references anything (`standing-checkpoint`), and no prompt references `watch-intent-tick` either. Limit a pack's partials to the transitive closure of `{{template "…"}}` references from the exported roles' prompts, with an explicit extras flag for a partial a cue or skill renders at runtime, so an imported `_partials/` only holds files some template can actually render.
+- **Why deferred:** Dead partials are harmless and double as provenance, `scripts/gen-nucs.sh` regenerates every colony-native pack, and the curator prompt is colony-native with no template calls, so the closure filter does not change what this colony ships today. It must not drop a partial that a cue, skill, or closing round renders through a path the role prompts do not name.
+- **Revisit when:** A colony imports two or more packs and `_partials/` fills with files no template renders, or a pack is exported from a colony whose prompts share partials.
 
 ### Energy and honey
 

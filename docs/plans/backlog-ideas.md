@@ -100,6 +100,14 @@ The catalog shipped as [guide/marketplace](../guide/marketplace.md) — generate
 - **Why deferred:** 003 staged diagnose out of the supersession slice, then 005 and 006 scoped themselves to `hiveview`, CLI, and export. The admission projection they shipped is the missing input, but a doctor finding still needs its own copy and a decision on how a paused trail groups beside the existing stuck-dependency and closing-round findings.
 - **Revisit when:** An operator asks `paseka doctor` why a trail is idle, or a support case needs “paused with pending work” distinguished from “nothing planned”.
 
+#### Warn at dispatch when a required prompt field renders empty
+
+- **Kind:** idea
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 1 (root cause); incident `trace-01a25159ee8ae7f4`; emit guard commit `cc799378`
+- **Summary:** The incident's trigger was a template render in which a required header field came out empty: an invited guard session, not a runtime-seeded closing round, rendered `{{.TaskID}}` as `""`, so the prompt's own example produced a plan with `dependsOn: [""]`. The emit guard `cc799378` now rejects that plan and the colony prompt says to emit `[]` instead, but the render-time hole remains — a template cannot say a field is required. A `{{required .TaskID}}` helper (or a per-template required-field list checked after render) that fails or flags the dispatch before the adapter starts would catch this and every later prompt that interpolates an id into JSON; a seeded pseudo-id for invited sessions is the alternative fix, and that is an identity decision, not a rendering one.
+- **Why deferred:** The failure is now loud and repairable, the prompt rule tells the run what to do instead, and the check touches `internal/prompts` rendering plus adoption across every bee template; invited-session identity needs its own design.
+- **Revisit when:** A second render-time emptiness bites (any field, any template), or invited sessions become common enough that their dispatch needs a contract of its own.
+
 ### Energy and honey
 
 Ideas that would expand the shipped per-trace honey MVP (`defaults.energy_budget`,
@@ -212,6 +220,18 @@ follow-up stays in [Backlog](backlog.md#pull-request-delivery).
 - **Summary:** Make `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./cmd/paseka` work (Unix-only PTY/HITL today: e.g. `SIGWINCH`, review `Setsid`), then add `windows` to GoReleaser `builds.goos` so release assets include `.exe` archives.
 - **Why deferred:** Pipeline already ships linux/darwin from Ubuntu with `CGO_ENABLED=0`; Windows needs build tags/stubs before CI/release changes.
 - **Revisit when:** Local/CI Windows cross-build succeeds and release should publish `windows/amd64` (optionally `windows/arm64`).
+
+### Trail storage
+
+What a trail writes to disk decides how long a colony's history stays affordable. Nothing here is broken; it is about the shape of the retention cost.
+
+#### Content-addressed configuration snapshots
+
+- **Kind:** idea
+- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 7 (observation, no action requested)
+- **Summary:** Every trail writes `config/snapshots/000N/tree/.paseka/…`, a full copy of the colony config at dispatch time. On the fizman colony that is 6.5 MB across 1,080 files in 19 trails, against 145 MB of `.paseka/runs/` — about 4.5%, so the feedback's assumption that snapshots are "the bulk" is not true there; a trail's size is dominated by its adapter record (`summary.md` 15 MB plus `transcript.ndjson` 16 MB in one run). If snapshot size ever does matter, store tree contents once at colony level (content-addressed, or a delta against the previous snapshot) with each snapshot directory keeping only its manifest, preserving the audit guarantee that "this is the config the trail ran with" across deletion and `paseka purge`.
+- **Why deferred:** The measured cost is small and the snapshots are what make a trail's configuration auditable; a shared store adds cross-trail dedupe, reference counting, and GC, which the fork ship explicitly deferred as well.
+- **Revisit when:** A colony's snapshots outgrow its transcripts, or a long-lived colony hits a disk limit where the runs directory is the cost.
 
 ### NATS / hive substrate
 
