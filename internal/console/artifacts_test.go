@@ -1,15 +1,18 @@
 package console_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/russ-p/paseka/internal/artifacts"
 	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/console"
 	"github.com/russ-p/paseka/internal/hiveview"
@@ -172,6 +175,145 @@ func TestTraceArtifactMarkdownKeepsMermaidFence(t *testing.T) {
 	if !strings.Contains(view.ContentHTML, "graph TD") {
 		t.Fatalf("contentHtml lost the fence source:\n%s", view.ContentHTML)
 	}
+}
+
+// The inline preview omits binary and oversized bodies, so a download endpoint
+// that re-applied the preview cap would be useless exactly where an operator
+// needs it. This pins the attachment headers and the uncapped bytes for both.
+func TestTraceArtifactDownloadAPIHandler(t *testing.T) {
+	repo := initConsoleRepo(t)
+	traceID := "trace-artifacts-download"
+	comb := filepath.Join(repo, ".paseka", "runs", traceID, "artifacts")
+	text := []byte("# Notes\nbody\n")
+	binary := []byte{0x00, 0xff, 0x01, 0x02, 0x00}
+	large := bytes.Repeat([]byte("log line\n"), artifacts.MaxInlinePreviewBytes/9+1)
+	for name, body := range map[string][]byte{
+		"notes.md":  text,
+		"blob.bin":  binary,
+		"large.log": large,
+	} {
+		writeCombFile(t, filepath.Join(comb, name), string(body))
+	}
+
+	srv := console.NewServer(console.Options{
+		Addr:     "127.0.0.1:0",
+		Colony:   colony.Context{ColonyRoot: repo, Slug: "console-test"},
+		Sessions: sessions.NewManager(),
+	})
+	base := "/api/traces/" + traceID + "/artifacts"
+
+	// Preview first: the two cases this endpoint exists for are the omitted ones.
+	for _, name := range []string{"blob.bin", "large.log"} {
+		ref := combRef(traceID, name)
+		req := httptest.NewRequest(http.MethodGet, base+"?"+url.Values{"ref": {ref}}.Encode(), nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s preview status = %d body=%s", name, rec.Code, rec.Body.String())
+		}
+		var view hiveview.ArtifactContentView
+		if err := json.NewDecoder(rec.Body).Decode(&view); err != nil {
+			t.Fatal(err)
+		}
+		if view.Omitted == "" {
+			t.Fatalf("%s preview did not omit its body: %+v", name, view)
+		}
+	}
+
+	cases := []struct {
+		name string
+		ref  string
+		want []byte
+	}{
+		{"text", combRef(traceID, "notes.md"), text},
+		{"binary", combRef(traceID, "blob.bin"), binary},
+		{"oversized", combRef(traceID, "large.log"), large},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(
+				http.MethodGet,
+				base+"/download?"+url.Values{"ref": {tc.ref}}.Encode(),
+				nil,
+			)
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("download status = %d body=%s", rec.Code, rec.Body.String())
+			}
+			if !bytes.Equal(rec.Body.Bytes(), tc.want) {
+				t.Fatalf("body len = %d, want %d", rec.Body.Len(), len(tc.want))
+			}
+			disposition := rec.Header().Get("Content-Disposition")
+			if !strings.Contains(disposition, "attachment") {
+				t.Fatalf("disposition = %q, want an attachment", disposition)
+			}
+			if want := `filename="` + filepath.Base(tc.ref) + `"`; !strings.Contains(disposition, want) {
+				t.Fatalf("disposition = %q, want %q", disposition, want)
+			}
+			if rec.Header().Get("Content-Type") == "" {
+				t.Fatal("Content-Type is empty")
+			}
+			if got, want := rec.Header().Get("Content-Length"), strconv.Itoa(len(tc.want)); got != want {
+				t.Fatalf("Content-Length = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTraceArtifactDownloadRejectsUnsafeRefs(t *testing.T) {
+	repo := initConsoleRepo(t)
+	traceID := "trace-artifacts-download-unsafe"
+	comb := filepath.Join(repo, ".paseka", "runs", traceID, "artifacts")
+	writeCombFile(t, filepath.Join(comb, "skill-proposals", "paseka-release", "SKILL.md"), "# Release\n")
+	writeCombFile(t, filepath.Join(repo, ".paseka", "runs", traceID, "secret.txt"), "outside the comb\n")
+
+	srv := console.NewServer(console.Options{
+		Addr:     "127.0.0.1:0",
+		Colony:   colony.Context{ColonyRoot: repo, Slug: "console-test"},
+		Sessions: sessions.NewManager(),
+	})
+	base := "/api/traces/" + traceID + "/artifacts/download"
+
+	cases := []struct {
+		name string
+		ref  string
+		want int
+	}{
+		{"unknown", combRef(traceID, "missing.md"), http.StatusNotFound},
+		{
+			"directory",
+			".paseka/runs/" + traceID + "/artifacts/skill-proposals/paseka-release",
+			http.StatusBadRequest,
+		},
+		{
+			"escaping",
+			".paseka/runs/" + traceID + "/artifacts/../secret.txt",
+			http.StatusBadRequest,
+		},
+		{"empty", "", http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(
+				http.MethodGet,
+				base+"?"+url.Values{"ref": {tc.ref}}.Encode(),
+				nil,
+			)
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+			if strings.TrimSpace(rec.Body.String()) == "" {
+				t.Fatal("expected an error message")
+			}
+		})
+	}
+}
+
+func combRef(traceID, name string) string {
+	return ".paseka/runs/" + traceID + "/artifacts/" + name
 }
 
 func listArtifacts(t *testing.T, repo, traceID string) []hiveview.ArtifactView {

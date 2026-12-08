@@ -233,6 +233,42 @@ export function getTraceArtifactContent(traceId: string, ref: string): Promise<A
 	return request<ArtifactContent>(`/traces/${encodeURIComponent(traceId)}/artifacts?${query}`);
 }
 
+/** The artifact bytes and the name the server gave the attachment. */
+export interface ArtifactDownload {
+	blob: Blob;
+	filename: string;
+}
+
+/**
+ * The raw download endpoint answers with the file itself, including the binary
+ * and oversized bodies the inline preview omits. It does not go through
+ * `request` for the same reason `exportTrace` does not: the body is bytes, not
+ * JSON, and the server's `Content-Disposition` names the saved file.
+ */
+export async function downloadTraceArtifact(
+	traceId: string,
+	ref: string
+): Promise<ArtifactDownload> {
+	const query = new URLSearchParams({ ref });
+	const response = await fetch(
+		`${apiRoot}/traces/${encodeURIComponent(traceId)}/artifacts/download?${query.toString()}`
+	);
+	if (!response.ok) throw new ApiError(await failureMessage(response, response.status), response.status);
+	return {
+		blob: await response.blob(),
+		filename: attachmentFilename(
+			response.headers.get('Content-Disposition'),
+			refBasename(ref)
+		)
+	};
+}
+
+/** The last path segment of a comb ref, for a shapeless disposition fallback. */
+function refBasename(ref: string): string {
+	const parts = ref.split('/').filter(Boolean);
+	return parts[parts.length - 1] ?? 'artifact';
+}
+
 export function listTraceProposalPatches(traceId: string): Promise<ProposalPatchList> {
 	return request<ProposalPatchList>(`/traces/${encodeURIComponent(traceId)}/proposal-patches`);
 }

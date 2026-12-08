@@ -23,6 +23,7 @@ import {
 	getTrace,
 	listEvents,
 	getTraceArtifactContent,
+	downloadTraceArtifact,
 	getTraceProposalPatchContent,
 	gitDeleteBranches,
 	gitFetch,
@@ -139,6 +140,55 @@ describe('trace endpoints', () => {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ amount: 12 })
 		});
+	});
+});
+
+describe('artifact download', () => {
+	it('returns the bytes and the server attachment name', async () => {
+		const mock = stubFetch(
+			() =>
+				new Response('raw bytes', {
+					status: 200,
+					headers: { 'Content-Disposition': 'attachment; filename="notes.md"' }
+				})
+		);
+
+		const { blob, filename } = await downloadTraceArtifact('trace-1', 'notes file.md');
+
+		expect(mock).toHaveBeenCalledWith(
+			'/api/traces/trace-1/artifacts/download?ref=notes+file.md'
+		);
+		expect(filename).toBe('notes.md');
+		expect(await blob.text()).toBe('raw bytes');
+	});
+
+	it('falls back to the ref basename for a shapeless disposition', async () => {
+		stubFetch(() => new Response('raw bytes', { status: 200 }));
+
+		const { filename } = await downloadTraceArtifact(
+			'trace-1',
+			'.paseka/runs/trace-1/artifacts/report.bin'
+		);
+
+		expect(filename).toBe('report.bin');
+	});
+
+	it('throws the server reason for a failed download', async () => {
+		stubFetch(() => new Response('artifact not found', { status: 404 }));
+
+		await expect(downloadTraceArtifact('trace-1', 'gone.bin')).rejects.toThrow(
+			'artifact not found'
+		);
+	});
+
+	it('escapes a hostile trace id before it reaches the download path', async () => {
+		const mock = stubFetch(() => new Response('raw bytes', { status: 200 }));
+
+		await downloadTraceArtifact('trace/../evil', 'report.bin');
+
+		expect(mock).toHaveBeenCalledWith(
+			'/api/traces/trace%2F..%2Fevil/artifacts/download?ref=report.bin'
+		);
 	});
 });
 

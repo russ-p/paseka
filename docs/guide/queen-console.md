@@ -219,7 +219,11 @@ with the trail filled in, so continuing a trail's work needs no id typed by
 hand. Clear the field for a fresh trail instead. Each comb file's row
 carries its size on disk, and a file the dialog will not render — too large, or
 not text — says so *and* says how large it is, so you can tell a file worth
-raising a limit for from one that is simply not a page of text.
+raising a limit for from one that is simply not a page of text. The dialog's
+**Download** button saves the raw file under its comb basename, including the
+binary and oversized bodies it declines to render; a folded skill-proposal row
+names a directory, so it explains why there is no single file to download
+instead of offering the button.
 
 A Markdown artifact can draw its diagrams. The dialog still shows the server's
 Markdown, and a `mermaid` fence is then rendered into a diagram in place, with

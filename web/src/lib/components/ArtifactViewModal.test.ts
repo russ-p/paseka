@@ -7,8 +7,10 @@ import { artifactView } from '../../tests/fixtures';
 import type { ArtifactContent } from '$lib/api/types';
 
 const pele = vi.hoisted(() => ({ mountAsync: vi.fn() }));
+const files = vi.hoisted(() => ({ downloadBlob: vi.fn() }));
 
 vi.mock('pele/lazy', () => pele);
+vi.mock('$lib/download', () => files);
 
 function stubContent(content: ArtifactContent | Response): ReturnType<typeof vi.fn> {
 	const mock = vi.fn(async () =>
@@ -18,9 +20,26 @@ function stubContent(content: ArtifactContent | Response): ReturnType<typeof vi.
 	return mock;
 }
 
+/** The preview and the download are two requests; route them by path. */
+function stubArtifactFetch(options: {
+	preview?: ArtifactContent | Response;
+	download?: Response | Promise<Response>;
+}): ReturnType<typeof vi.fn> {
+	const mock = vi.fn(async (url: RequestInfo | URL) => {
+		if (String(url).includes('/artifacts/download')) {
+			return options.download ?? new Response('missing', { status: 500 });
+		}
+		const preview = options.preview ?? { ref: 'notes.md', content: 'body' };
+		return preview instanceof Response ? preview : new Response(JSON.stringify(preview));
+	});
+	vi.stubGlobal('fetch', mock);
+	return mock;
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals();
 	pele.mountAsync.mockReset();
+	files.downloadBlob.mockReset();
 });
 
 describe('ArtifactViewModal', () => {
@@ -238,6 +257,145 @@ describe('ArtifactViewModal', () => {
 		render(ArtifactViewModal, { open: true, traceId: 'trace-1', artifact: artifactView(), onclose });
 		await user.keyboard('{Escape}');
 		expect(onclose).toHaveBeenCalledTimes(2);
+	});
+
+	it('saves the raw file under the server attachment name', async () => {
+		const user = userEvent.setup();
+		const mock = stubArtifactFetch({
+			preview: { ref: 'notes.md', content: 'body' },
+			download: new Response('raw bytes', {
+				status: 200,
+				headers: { 'Content-Disposition': 'attachment; filename="notes.md"' }
+			})
+		});
+		render(ArtifactViewModal, {
+			open: true,
+			traceId: 'trace-1',
+			artifact: artifactView(),
+			onclose: vi.fn()
+		});
+
+		await user.click(await screen.findByRole('button', { name: 'Download' }));
+
+		await waitFor(() => expect(files.downloadBlob).toHaveBeenCalledTimes(1));
+		const [blob, filename] = files.downloadBlob.mock.calls[0] as [Blob, string];
+		expect(filename).toBe('notes.md');
+		expect(await blob.text()).toBe('raw bytes');
+		expect(
+			mock.mock.calls.some(([url]) => String(url).includes('/artifacts/download?ref='))
+		).toBe(true);
+	});
+
+	// The omitted body is the case the download exists for: binary and oversized
+	// files never reach the preview, so the button cannot depend on it.
+	it('downloads a body the preview omitted', async () => {
+		const user = userEvent.setup();
+		stubArtifactFetch({
+			preview: { ref: 'big.log', omitted: 'file too large for inline preview', bytes: 600 * 1024 },
+			download: new Response('full log', {
+				status: 200,
+				headers: { 'Content-Disposition': 'attachment; filename="big.log"' }
+			})
+		});
+		render(ArtifactViewModal, {
+			open: true,
+			traceId: 'trace-1',
+			artifact: artifactView({ ref: 'big.log', title: 'Big log' }),
+			onclose: vi.fn()
+		});
+
+		expect(await screen.findByText('file too large for inline preview')).toBeInTheDocument();
+		const button = screen.getByRole('button', { name: 'Download' });
+		expect(button).toBeEnabled();
+
+		await user.click(button);
+
+		await waitFor(() => expect(files.downloadBlob).toHaveBeenCalledTimes(1));
+		expect(files.downloadBlob.mock.calls[0]?.[1]).toBe('big.log');
+	});
+
+	// A folded proposal names a directory, so a file download would only ever be
+	// an error. The footer explains the row instead of offering the button.
+	it('offers no file download for a skill-proposal bundle', async () => {
+		stubArtifactFetch({
+			preview: {
+				ref: '.paseka/runs/trace-1/artifacts/skill-proposals/paseka-release',
+				omitted: 'binary or invalid UTF-8'
+			}
+		});
+		render(ArtifactViewModal, {
+			open: true,
+			traceId: 'trace-1',
+			artifact: artifactView({
+				ref: '.paseka/runs/trace-1/artifacts/skill-proposals/paseka-release',
+				artifactKind: 'skill-proposal',
+				title: 'paseka-release',
+				skill: 'paseka-release'
+			}),
+			onclose: vi.fn()
+		});
+
+		expect(await screen.findByText(/skill-proposal bundle \(a directory\)/)).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+		expect(files.downloadBlob).not.toHaveBeenCalled();
+	});
+
+	it('reports a failed download in the dialog and leaves it open', async () => {
+		const user = userEvent.setup();
+		stubArtifactFetch({
+			preview: { ref: 'notes.md', content: 'body' },
+			download: new Response('artifact is gone', { status: 404 })
+		});
+		const onclose = vi.fn();
+		render(ArtifactViewModal, {
+			open: true,
+			traceId: 'trace-1',
+			artifact: artifactView(),
+			onclose
+		});
+
+		await user.click(await screen.findByRole('button', { name: 'Download' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('artifact is gone');
+		expect(screen.getByRole('dialog')).toBeInTheDocument();
+		expect(onclose).not.toHaveBeenCalled();
+		expect(files.downloadBlob).not.toHaveBeenCalled();
+	});
+
+	it('goes busy while downloading and does not fire a duplicate request', async () => {
+		const user = userEvent.setup();
+		let release!: (response: Response) => void;
+		const pending = new Promise<Response>((resolve) => {
+			release = resolve;
+		});
+		const mock = stubArtifactFetch({
+			preview: { ref: 'notes.md', content: 'body' },
+			download: pending
+		});
+		render(ArtifactViewModal, {
+			open: true,
+			traceId: 'trace-1',
+			artifact: artifactView(),
+			onclose: vi.fn()
+		});
+
+		await user.click(await screen.findByRole('button', { name: 'Download' }));
+		const busy = await screen.findByRole('button', { name: 'Downloading…' });
+		expect(busy).toBeDisabled();
+
+		await user.click(busy);
+		const downloads = mock.mock.calls.filter(([url]) =>
+			String(url).includes('/artifacts/download')
+		);
+		expect(downloads).toHaveLength(1);
+
+		release(
+			new Response('raw bytes', {
+				status: 200,
+				headers: { 'Content-Disposition': 'attachment; filename="notes.md"' }
+			})
+		);
+		await waitFor(() => expect(files.downloadBlob).toHaveBeenCalledTimes(1));
 	});
 
 	it('fetches nothing while it is closed', () => {

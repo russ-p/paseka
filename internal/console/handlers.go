@@ -336,6 +336,14 @@ func (a *api) handleTraceByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if suffix == "artifacts" {
+		if len(parts) > 2 {
+			if parts[2] == "download" && len(parts) == 3 {
+				a.handleTraceArtifactDownload(w, r, traceID)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
 		a.handleTraceArtifacts(w, r, traceID)
 		return
 	}
@@ -1085,7 +1093,9 @@ func writeError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if strings.Contains(msg, "not found") {
 		status = http.StatusNotFound
-	} else if strings.Contains(msg, "required") || strings.Contains(msg, "invalid") {
+	} else if strings.Contains(msg, "required") || strings.Contains(msg, "invalid") ||
+		strings.Contains(msg, "escapes") || strings.Contains(msg, "is a directory") ||
+		strings.Contains(msg, "not a regular file") {
 		status = http.StatusBadRequest
 	}
 	http.Error(w, msg, status)

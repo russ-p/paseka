@@ -336,6 +336,39 @@ func ReadContent(colonyRoot, traceID, ref string) ([]byte, error) {
 	return os.ReadFile(abs)
 }
 
+// OpenDownload opens one comb file for a raw attachment response and returns
+// its canonical ref and size on disk. It resolves the ref by the same
+// ResolveUnderComb rule ReadContent applies, so a traversal outside the comb is
+// refused, but it deliberately does not apply the inline preview cap: the
+// caller streams the bytes unchanged, which is how a binary or oversized file
+// reaches an operator. The caller closes the file.
+func OpenDownload(colonyRoot, traceID, ref string) (*os.File, string, int64, error) {
+	abs, err := ResolveUnderComb(colonyRoot, traceID, ref)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("artifacts: stat ref %q: %w", ref, err)
+	}
+	if info.IsDir() {
+		return nil, "", 0, fmt.Errorf("artifacts: ref %q is a directory", ref)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", 0, fmt.Errorf("artifacts: ref %q is not a regular file", ref)
+	}
+	file, err := os.Open(abs)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("artifacts: open ref %q: %w", ref, err)
+	}
+	canonical, err := CanonicalRef(colonyRoot, traceID, ref)
+	if err != nil {
+		_ = file.Close()
+		return nil, "", 0, err
+	}
+	return file, canonical, info.Size(), nil
+}
+
 // IsTextContent reports whether data is valid UTF-8 without NUL bytes.
 func IsTextContent(data []byte) bool {
 	if len(data) == 0 {
