@@ -31,7 +31,7 @@ func TestDiagnoseTraceDependenciesReportsATypo(t *testing.T) {
 }
 
 func TestDiagnoseTraceDependenciesReportsATerminalDependency(t *testing.T) {
-	for _, status := range []protocol.TaskStatus{protocol.TaskStatusCancelled, protocol.TaskStatusBlocked} {
+	for _, status := range []protocol.TaskStatus{protocol.TaskStatusCancelled, protocol.TaskStatusSkipped, protocol.TaskStatusBlocked} {
 		trace := taskledger.TraceSnapshot{
 			TraceID: "trace-1",
 			Tasks: map[string]taskledger.TaskSnapshot{

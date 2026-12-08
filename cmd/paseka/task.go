@@ -25,6 +25,7 @@ func newTaskCmd() *cobra.Command {
 	cmd.AddCommand(newTaskCreateCmd())
 	cmd.AddCommand(newTaskStartCmd())
 	cmd.AddCommand(newTaskRetryCmd())
+	cmd.AddCommand(newTaskRepairCmd())
 	return cmd
 }
 
@@ -313,6 +314,58 @@ func newTaskRetryCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("trace")
 	_ = cmd.MarkFlagRequired("task")
 	return cmd
+}
+
+func newTaskRepairCmd() *cobra.Command {
+	var (
+		startDir string
+		traceID  string
+	)
+	cmd := &cobra.Command{
+		Use:   "repair",
+		Short: "Drop unsatisfiable dependencies from planned tasks",
+		Long: "Removes dependsOn edges that can never be satisfied from planned tasks on one trace, " +
+			"so a trail locked by a typo, an empty entry, or a cycle can run again. " +
+			"After repair, start the task with `paseka task start` or let the scheduler promote it.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if traceID == "" {
+				return fmt.Errorf("--trace is required")
+			}
+			session, err := openTaskSession(startDir)
+			if err != nil {
+				return err
+			}
+			defer session.Close()
+
+			result, err := tasks.RepairDependencies(session, traceID)
+			if err != nil {
+				return err
+			}
+			writeTaskRepairResult(os.Stdout, traceID, result)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&startDir, "path", "C", "", "directory inside the git repository")
+	cmd.Flags().StringVar(&traceID, "trace", "", "flight trail id")
+	_ = cmd.MarkFlagRequired("trace")
+	return cmd
+}
+
+func writeTaskRepairResult(w io.Writer, traceID string, result taskledger.DependencyRepairResult) {
+	if len(result.Dropped) == 0 {
+		fmt.Fprintf(w, "No unsatisfiable dependencies on trace %s.\n", traceID)
+		return
+	}
+	fmt.Fprintf(w, "Repaired trace %s\n", traceID)
+	for _, drop := range result.Dropped {
+		dependency := drop.Dependency
+		if dependency == "" {
+			dependency = `""`
+		}
+		fmt.Fprintf(w, "  %s: dropped dependency %s (%s)\n", drop.TaskID, dependency, drop.Reason)
+	}
+	fmt.Fprintf(w, "\nDropped %d unsatisfiable edge(s).\n", len(result.Dropped))
+	fmt.Fprintf(w, "\nContinue:\n  paseka task start --trace %s\n", traceID)
 }
 
 func loadTaskTrace(startDir, traceID string) (colony.Context, taskledger.TraceSnapshot, tasks.Source, error) {

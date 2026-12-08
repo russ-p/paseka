@@ -87,7 +87,7 @@ func diagnoseTraces(ctx colony.Context, diagnose func(taskledger.TraceSnapshot) 
 
 // DiagnoseTraceDependencies reports why the planned tasks of one trace can never
 // run: a dependsOn id that no task carries (the typo case), a self dependency, a
-// cycle, or a dependency on a task that is cancelled or blocked. Tasks that
+// cycle, or a dependency on a task that is cancelled, skipped, or blocked. Tasks that
 // already completed, failed, or are in flight keep their status but drop their
 // edges, so a healthy finished task with a stale dependency is not reported.
 func DiagnoseTraceDependencies(trace taskledger.TraceSnapshot) []string {
@@ -98,7 +98,7 @@ func DiagnoseTraceDependencies(trace taskledger.TraceSnapshot) []string {
 	var warnings []string
 	if err := taskledger.ValidateDependencies(plannedSubgraph(trace)); err != nil {
 		for _, problem := range strings.Split(err.Error(), "\n") {
-			warnings = append(warnings, fmt.Sprintf("trace %s: %s; the trail cannot finish and the final gate stays closed", trace.TraceID, problem))
+			warnings = append(warnings, fmt.Sprintf("trace %s: %s; the trail cannot finish and the final gate stays closed (repair the edge with `paseka task repair --trace %s`)", trace.TraceID, problem, trace.TraceID))
 		}
 	}
 
@@ -118,8 +118,8 @@ func DiagnoseTraceDependencies(trace taskledger.TraceSnapshot) []string {
 				continue // already reported as an unknown dependency
 			}
 			switch dep.Status {
-			case protocol.TaskStatusCancelled, protocol.TaskStatusBlocked:
-				warnings = append(warnings, fmt.Sprintf("trace %s: %s %q depends on task %q, which is %s; the trail cannot finish and the final gate stays closed", trace.TraceID, taskNoun(task), taskID, depID, dep.Status))
+			case protocol.TaskStatusCancelled, protocol.TaskStatusSkipped, protocol.TaskStatusBlocked:
+				warnings = append(warnings, fmt.Sprintf("trace %s: %s %q depends on task %q, which is %s; the trail cannot finish and the final gate stays closed (repair the edge with `paseka task repair --trace %s`)", trace.TraceID, taskNoun(task), taskID, depID, dep.Status, trace.TraceID))
 			}
 		}
 	}
