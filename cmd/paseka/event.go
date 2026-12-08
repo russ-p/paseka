@@ -10,6 +10,8 @@ import (
 	"github.com/russ-p/paseka/internal/bus"
 	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/protocol"
+	"github.com/russ-p/paseka/internal/taskledger"
+	"github.com/russ-p/paseka/internal/tasks"
 	"github.com/spf13/cobra"
 )
 
@@ -160,6 +162,7 @@ func runEventCommand(cmd *cobra.Command, startDir, agentID string, publish bool,
 		pub           bus.Publisher
 		subjectPrefix string
 		colonyRoot    string
+		snapshots     bus.TaskSnapshotProvider
 	)
 	if publish || deferEmit {
 		ctxColony, err := colony.ResolveContext(startDir)
@@ -167,6 +170,7 @@ func runEventCommand(cmd *cobra.Command, startDir, agentID string, publish bool,
 			return err
 		}
 		colonyRoot = ctxColony.ColonyRoot
+		snapshots = emitSnapshotProvider(ctxColony)
 		if publish && !deferEmit {
 			client, err := bus.ConnectColony(ctxColony, false)
 			if err != nil {
@@ -188,7 +192,7 @@ func runEventCommand(cmd *cobra.Command, startDir, agentID string, publish bool,
 		}
 	}
 
-	result, err := bus.ProcessEventInput(cmd.Context(), pub, subjectPrefix, raw, agentID, publish && !deferEmit, deferEmit, colonyRoot)
+	result, err := bus.ProcessEventInputWithSnapshot(cmd.Context(), pub, subjectPrefix, raw, agentID, publish && !deferEmit, deferEmit, colonyRoot, snapshots)
 	if err != nil {
 		return err
 	}
@@ -199,6 +203,25 @@ func runEventCommand(cmd *cobra.Command, startDir, agentID string, publish bool,
 		return fmt.Errorf("event: %s", result.Error)
 	}
 	return nil
+}
+
+// emitSnapshotProvider reads the trace's task ledger the same way `task list`
+// does: prefer JetStream KV, fall back to the filesystem projection. A failed
+// read reports no snapshot, so the emit's own validation never turns an
+// unavailable ledger into a refused publish.
+func emitSnapshotProvider(ctxColony colony.Context) bus.TaskSnapshotProvider {
+	return func(traceID string) (taskledger.TraceSnapshot, bool) {
+		session, err := tasks.OpenLedger(ctxColony)
+		if err != nil {
+			return taskledger.TraceSnapshot{}, false
+		}
+		defer session.Close()
+		snapshot, _, err := tasks.LoadTrace(ctxColony, session.Ledger, traceID)
+		if err != nil {
+			return taskledger.TraceSnapshot{}, false
+		}
+		return snapshot, true
+	}
 }
 
 func writeEventFailure(err error) error {

@@ -62,7 +62,7 @@ Non-empty **`PASEKA_PROFILE`** selects a profile when the flags are omitted (fla
 | `paseka purge --bus` | Yes — requires `nats.url` and `--trace` |
 | `paseka bee run` (default) | Optional — publishes domain events when `nats.url` is configured |
 | `paseka run`, `doctor`, `replay`, `verify`, `signal`, `cue`, `proposal approve\|reject\|discard`, `energy`, `task create`, `task start`, `task retry`, `gate telegram` | Yes |
-| `paseka task list`, `paseka task show`, `paseka proposal list`, `export` | Optional — prefers JetStream KV, falls back to filesystem projection |
+| `paseka task list`, `paseka task show`, `paseka task repair`, `paseka proposal list`, `export` | Optional — prefers JetStream KV, falls back to filesystem projection |
 
 Default NATS URL after `paseka init`: `nats://127.0.0.1:4222` (see `docker-compose.yml`).
 
@@ -91,7 +91,8 @@ paseka
 │   ├── list
 │   ├── show
 │   ├── start
-│   └── retry
+│   ├── retry
+│   └── repair
 ├── status
 ├── doctor
 ├── event
@@ -458,6 +459,23 @@ paseka run
 # Terminal 2 — retry after a failed adapter run
 paseka task retry --trace trace-1 --task task-1
 ```
+
+### `paseka task repair`
+
+Drop `dependsOn` edges that can never be satisfied from the planned tasks of one trace, so a trail locked by a typo, an empty entry, or a cycle can run again. Repairs the JetStream ledger when it is available and the filesystem task projection otherwise; an already-clean trace reports no changes. After repair, `paseka task start` or the scheduler can promote the task.
+
+| Flag | Short | Required | Description |
+| ---- | ----- | -------- | ----------- |
+| `--trace` | | yes | Flight trail id |
+| `--path` | `-C` | | Colony resolution start directory |
+
+```bash
+paseka doctor                              # names the trace and the stuck edge
+paseka task repair --trace trace-1         # drop empty, unknown, self, terminal, and cycle edges
+paseka task start --trace trace-1 --task task-2
+```
+
+Only planned tasks are repaired. Completed, running, failed, and other task states keep their recorded edges, so replay and history stay truthful. There is no `--force`: the command removes exactly the edges that cannot complete and names each one it drops.
 
 ---
 
@@ -880,6 +898,8 @@ By default, `emit` publishes to JetStream immediately. With **`--defer`**, the e
 Trail comb artifacts ([014](../specs/014-artifacts-protocol.md)) use runtime scan flush on success and do **not** depend on this buffer. See [015](../specs/015-deferred-event-emit.md) for the general deferred-emit contract.
 
 **Live-only kinds** (CLI rejects `--defer`): `system.kill`, `energy.add`, `energy.consume`, `energy.stipend`, `energy.paused`, `energy.resumed`, `session.invite`, `beekeeper.ready`, `task.status`. The two observations are also excluded from direct dispatch and auto-invite matching, so receiving one never wakes a Bee.
+
+**Task-plan dependencies** are validated on the emit path whenever a ledger snapshot is available — for both a live publish and `--defer` — before the event is accepted or queued. An empty entry, an unknown task id, a self dependency, or a cycle fails with `dependency_validation_failed`; the details name the offending task and dependency and list the trace's existing task ids. A sibling declared by the same `task.plan` counts as known. The reducer remains tolerant, so replaying an older trail still folds. An already-locked trail is repaired with [`paseka task repair`](#paseka-task-repair), not by editing ledger files.
 
 ### `paseka event emit`
 

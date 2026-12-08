@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/russ-p/paseka/internal/colony"
 	"github.com/russ-p/paseka/internal/protocol"
+	"github.com/russ-p/paseka/internal/runs"
 	"github.com/russ-p/paseka/internal/taskledger"
 	"github.com/russ-p/paseka/internal/tasks"
 )
@@ -125,6 +127,44 @@ func TestTaskPlanEvent(t *testing.T) {
 	}
 	if ev.Type != protocol.EventInsight || ev.TraceID != "trace-1" {
 		t.Fatalf("event = %+v", ev)
+	}
+}
+
+func TestTaskRepairDropsEmptyDependencyFromProjection(t *testing.T) {
+	repo := initTopologyFixtureRepoCLI(t)
+	setupCLIHome(t, repo)
+	const traceID = "trace-repair"
+	if err := runs.WriteTaskSnapshot(repo, traceID, taskledger.TaskSnapshot{
+		TaskID:    "task-1",
+		Title:     "Locked work",
+		Status:    protocol.TaskStatusPlanned,
+		DependsOn: []string{""},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	restoreOut, capture := captureStdout(t)
+	defer restoreOut()
+	cmd := newRoot()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"task", "repair", "--trace", traceID, "-C", repo})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("task repair: %v\n%s", err, capture())
+	}
+	out := capture()
+	for _, want := range []string{"task-1", `dependency ""`, "empty"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("repair output %q missing %q", out, want)
+		}
+	}
+
+	snapshot, err := runs.LoadTraceTasksFromFS(repo, traceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot.Tasks["task-1"].DependsOn; len(got) != 0 {
+		t.Fatalf("repaired dependsOn = %#v, want none", got)
 	}
 }
 
