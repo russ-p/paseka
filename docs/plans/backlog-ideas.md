@@ -46,21 +46,33 @@ How work enters the colony and how the colony asks its beekeeper. The CLI, Queen
 
 ### Colony roles
 
-#### `archivist` bee — audit a finished trail
-
-- **Kind:** idea
-- **Source:** planning (trail audit of `trace-01a10d602db8d6f6`)
-- **Summary:** A read-only bee that audits a trail the agents have already finished and writes down what should be remembered. Named from the glossary's **Archivist Bee / Knowledge Agent** (`docs/idea/glossary.md:46`), next to Honeycomb and Wax Storage — it builds nothing and repairs nothing, it curates what survives into the archive. Kept distinct from `scout` by direction: scout looks forward at what to build, archivist looks back at what happened and what is owed. Settled shape — `worktree: false` (reads `.paseka/runs/` at colony root, and with no `code.proposal*` in `publishes` the runtime skips auto-mutation, so it cannot trigger a guard in response to itself), **no `subscribes`** (manual launch only, which is also the safety property), `params.model: medium`, publishes exactly one `INSIGHT/context.note` under a `completion_contract` so a silent no-op run fails loudly instead of reading as a clean audit. Two intents: **`task`** — per task, catch work that was deferred and draft it into the backlog; **`chronicle`** — per trail, find Return Flights and Bees Flying in Circles and propose skills. Writes its backlog entries to `{{.ArtifactsDir}}/backlog-draft.md`, never to a backlog file (`docs/plans/backlog*.md`) itself — an LLM rewriting a hand-maintained file unsupervised can drop existing items and will violate the backlog field rules, and `hivewright` is already the only root-editing bee and is scoped to `.paseka/`.
-- **Why deferred:** No spec — this adds colony config and prompts, not platform code. `chronicle` ships offline first, with "not measurable without NATS" stated plainly in its report rather than papered over; the NATS-backed version (`paseka replay`, `energy show`) is a later pass. Offline, the collector reads `meta.json` (bee, adapter, profile, startedAt), `status.json` (finishedAt, state), `result.json` (`usage.*`, `summary`) and `request.json` (taskId) — no NATS, no git.
-- **Revisit when:** Someone runs the bee by hand and the draft is good enough to paste, or the offline report's blind spots stop being acceptable.
-
 #### A queue bee that drains a durable work list
 
 - **Kind:** idea
 - **Source:** planning (refactor-tick standing trail; Archon v0.12 SDLC queues)
-- **Summary:** Generalize the refactor-tick pattern (Nurse Bee reads `scripts/refactor-targets.py`, picks one target, dispatches one refactor bloom) into a reusable colony role: a standing bee that claims exactly one item from a durable work list (backlog, advisory report, issue list), drives it to a reviewed proposal, asks only what an operator must decide, and writes the answer back into the source document as a dated ruling. Claims must survive overlapping ticks — the standing-trail supersession machinery is the natural substrate, with the claim recorded on the trail. The complement of the deferred `archivist`/`chronicle` bee: archivist fills the work list, this bee drains it.
+- **Summary:** Generalize the refactor-tick pattern (Nurse Bee reads `scripts/refactor-targets.py`, picks one target, dispatches one refactor bloom) into a reusable colony role: a standing bee that claims exactly one item from a durable work list (backlog, advisory report, issue list), drives it to a reviewed proposal, asks only what an operator must decide, and writes the answer back into the source document as a dated ruling. Claims must survive overlapping ticks — the standing-trail supersession machinery is the natural substrate, with the claim recorded on the trail. The complement of the shipped `archivist` bee: archivist fills the work list, this bee drains it.
 - **Why deferred:** Colony config and prompts rather than platform code, but the claim semantics (one item per tick, supersession, write-back into a hand-maintained file such as `docs/plans/backlog.md`) need the same safety argument the archivist entry already makes, and refactor-tick is the only live instance — too specialized to prove the general shape.
 - **Revisit when:** A second standing trail wants the claim-one-and-finish pattern (backlog grooming, dependency sweeps), or refactor-tick's target selection is demonstrably reusable as-is.
+
+### Nuc marketplace
+
+The catalog shipped as [guide/marketplace](../guide/marketplace.md) — generated packs under `docs/nucs/` plus the Hivewright adoption procedure. What is held here is what v1 deliberately left open.
+
+#### Complexity-paydown recipe (Go-scoped nurse + refactor trail)
+
+- **Kind:** idea
+- **Source:** planning (marketplace v1); sibling of "A queue bee that drains a durable work list" in Colony roles above
+- **Summary:** Export the refactor-tick standing procedure (Nurse reads `scripts/refactor-targets.py`, picks one target, dispatches one `refactor` bloom) as a marketplace pack for other Go + golangci-lint colonies. The blocker is that `nurse.md` points at `{{.ColonyRoot}}/scripts/refactor-targets.py`, which a Nuc cannot carry via bees/prompts; the script must travel inside a skill (`skills/<name>/scripts/`, which `paseka nuc export --skills` already packs) and the prompt must reference the skill's script path instead of the colony's `scripts/`. After that parameterization, `scripts/gen-nucs.sh` can regenerate the pack the way it does archivist.
+- **Why deferred:** The live nurse is tuned to this repo's `.golangci.yml` limits and `scripts/checks.sh` shape; exporting it unchanged would ship a pack that breaks in any colony without the same report script. Repointing the prompt edits a running standing-trail procedure and needs its own verification tick.
+- **Revisit when:** Another Go colony asks for the recipe, or the generalized queue-bee idea above starts and wants a second live instance to generalize from.
+
+#### Adaptation notes inside the Nuc format
+
+- **Kind:** idea
+- **Source:** marketplace v1 ([guide/marketplace](../guide/marketplace.md) § "What is deliberately not here yet")
+- **Summary:** `nuc.Metadata` holds only `name` and `description`, so pack dependency and adaptation notes (jq, the check gate, model aliases) live in the catalog page rather than in the pack file. Add optional metadata (e.g. a free-text note or a dependencies list) to the format so a downloaded pack stays self-describing and carries the notes through `paseka nuc import --dry-run` output.
+- **Why deferred:** A format addition means Go changes to marshal/unmarshal plus unknown-key and shape decisions, for notes the catalog already carries while packs are generated from one source.
+- **Revisit when:** Packs are consumed somewhere the catalog page is not reachable (offline import, third-party mirrors), or a pack's adaptation notes outgrow one line.
 
 ### Task ledger
 

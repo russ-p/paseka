@@ -2,6 +2,16 @@
 
 Shipped features worth calling out. Design records live under `docs/specs/` in the repo (not published on the docs site) — see [Specs index](specs-index.md).
 
+## 2026-12 — Nuc marketplace: importable practice packs
+
+The reference colony's practices are now published as importable Nuc packs. `docs/nucs/` holds `archivist` (the read-only trail auditor), `self-improving` (the Archivist plus the new `retrospective` skill), and `trail-guard` (the closing-round reviewer, exported with deliberately generic gate wording), each importable by URL because the documentation site serves the pack files — `paseka nuc import https://russ-p.github.io/paseka/nucs/archivist.nuc.yaml`. The catalog, the Hivewright adoption procedure (dry-run, adapt the model alias, prove on one trail, commit or drop), and the maintenance steps live in a new [Marketplace](../guide/marketplace.md) guide, wired into the agent index and the `llms-full.txt` corpus so a Hivewright Bee finds it through the documentation it already reads.
+
+- **The retrospective is one command.** A new `retrospective` skill carries `scripts/retrospective.sh <traceId>`: it resolves the trail's work completion, refuses a trail that has none, and starts `paseka bee run archivist --purpose analysis --analysis-of …`, so the notice-and-understand half of the [self-improving loop](../guide/self-improving-colonies.md) no longer means assembling a four-flag command by hand.
+- **Packs are generated, not hand-maintained.** `scripts/gen-nucs.sh` regenerates the colony-native packs from the live colony and validates every pack with `nuc import --dry-run`, so a pack cannot drift from the bee, prompts, partials, and skills it exports. `trail-guard` is the one adapted pack: its re-export steps (generalize two prompt lines, export, revert) are documented instead of scripted.
+- **What a pack still cannot carry.** The Nuc `metadata` holds name and description only, so dependencies and adaptation notes live in the catalog page; the nurse/refactor-tick recipe is deferred until its report script can travel inside a skill — see [Ideas](backlog-ideas.md#nuc-marketplace).
+
+- Canonical: [Marketplace](../guide/marketplace.md), [Nuc packs](../guide/nuc.md#6-marketplace), [Self-improving colonies in practice](../guide/self-improving-colonies.md#13-ship-the-methodology-as-a-nuc)
+
 ## 2026-12 — Subscription conditions filter direct Bee reactions
 
 A direct `subscribes` rule can now declare a `condition` block. When the rule wins, the runtime runs a trusted command and reads its exit status: `0` runs the reaction, `1` acknowledges the event as a deliberate no-op, and `2` or above, a signal, a timeout, or a command that cannot start is an error governed by the required `on_error: run|skip`. A skip spends no honey, opens no attempt or run directory, consumes no analysis admission, and leaves every other subscriber to react normally.

@@ -89,6 +89,7 @@ nav:
       - "Use cases: the reference colony": guide/use-cases.md
       - Telegram gateway: guide/telegram-gateway.md
       - Nuc packs: guide/nuc.md
+      - Marketplace: guide/marketplace.md
       - Homelab deployment: guide/homelab-deployment.md
       - Pull-request delivery: guide/pull-request-delivery.md
   - Reference:

@@ -565,6 +565,8 @@ paseka nuc import ./self-improving.nuc.yaml --dry-run -v
 
 What the pack can do: read a trail's metrics and records, write a lesson or a proposal into the trail's comb, propose a skill, and request a fork if the colony grants `SIGNAL/trail.fork`. What it cannot do: approve itself, write the skill store, raise its own honey above the colony ceiling, or deliver an experimental branch. The Beekeeper remains the only path from a proposal to the base. That is the same line the idea note draws, and it is still the line that keeps a self-improving colony from becoming a self-modifying one.
 
+A shipped variant of this pack exists: the [Marketplace](marketplace.md) carries **self-improving** — the Archivist plus the `retrospective` skill, which resolves a finished trail's work completion and starts the analysis run in one command. The steward shape above remains the automatic-reaction alternative this colony deliberately has not wired (§6): a manual retrospective spends analysis honey only when a Beekeeper judges a trail worth studying.
+
 ## 14. Limits and failure modes
 
 - **A completion is not a delivery.** `SIGNAL/trail.work.completed` fires before final approval, merge, and PR publication. The platform never merges, pushes, or publishes a fork's branch; promotion is a separate human act. Do not write "shipped" in the journal because a completion exists.

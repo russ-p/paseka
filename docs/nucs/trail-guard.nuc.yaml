@@ -1,0 +1,1640 @@
+apiVersion: paseka/v1
+kind: Nuc
+metadata:
+    name: trail-guard
+    description: 'Closing-round reviewer: audits the accumulated trail change set as a whole, files cheap follow-up tasks that hold the merge gate, and writes the follow-up artifact and the merge copy. Requires the closing-phase runtime and a builder check gate; review params.model after import.'
+spec:
+    bees:
+        trail-guard: |
+            role: trail-guard
+            adapter: cursor
+            prompt_template: trail-guard.md
+            intents:
+              - closing
+            default_intent: closing
+            params:
+              model: reviewer
+              yolo: true
+            # The closing round reviews the accumulated trail worktree, so the adapter cwd
+            # must be the trace worktree rather than the colony checkout.
+            worktree: true
+            skills:
+              - paseka-event-emit
+            subscribes:
+              - type: SIGNAL
+                kind: task.ready
+                dispatch: task
+            publishes:
+              - type: INSIGHT
+                kind: task.plan
+              - type: INSIGHT
+                kind: pr.body
+              - type: INSIGHT
+                kind: trace.summary
+              - type: INSIGHT
+                kind: context.note
+              - type: INSIGHT
+                kind: review.note
+    prompts:
+        _partials/archivist-emit-insight.md: |
+            ## The one event this run publishes
+
+            `intent: skill` — exactly one `INSIGHT/skill.proposed`, deferred. Nothing else:
+            no `MUTATION`, no `SIGNAL`, no `VERIFICATION`, no `context.note`. `name`,
+            `description`, `bundle`, and `procedureHash` must describe the bundle you just
+            wrote; `bundle` is comb-relative (`skill-proposals/<name>`), and an absolute path
+            or a store path is refused at emit. Leave `taskId` out: a proposal belongs to the
+            trail, not to one task. Payload and the bundle hash command: skill
+            `paseka-event-emit` → `references/skill-proposed.md`.
+
+            Any other intent — exactly one `INSIGHT/context.note`, deferred. Set `taskId`
+            only when the intent is `task` and exactly one task was audited. The `summary` is
+            one paragraph: what the trail cost, what remains owed, and where the draft is.
+            The report itself is `{{.ArtifactsDir}}/audit.md`.
+        _partials/archivist-intent-chronicle.md: |-
+            Audit how this trail *ran* — not what it produced. Find Return Flights, Bees Flying in Circles, and honey spent without progress. Then say which of your findings should become a **skill**: a repeatable procedure this colony now knows it needs, written down where it will be reused.
+
+            ### Method
+
+            1. From `FLIGHTS`, count runs per bee and per task. Two or more runs of the same bee on the same task is a **Return Flight**. Report each one with both durations.
+            2. Separate **productive** from **circling** Return Flights. A builder→guard→builder→guard alternation on one task that ends in `verification.success` is the guard loop working. The same shape that never reaches success, or that reaches success with the guard raising the same finding twice, is Bees Flying in Circles — and that is a prompt or contract defect, not a bee defect.
+            3. Compare the first run of a bee against its Return Flights. If the first attempt took several times the correction (the usual pattern is a large first run followed by a short rework), the cost is in the first pass, not the rework. Say that, because it changes what to fix.
+            4. From `TASKS`, check whether every `completed` task actually reached `main`. A `completed` task with an empty `commit` and `lag_merge_after_completed_s` reading `unmerged` is a finding on its own: the board read clean while the work was not merged. A numeric lag is seconds from completion to the `paseka: merge trace` commit; a label is not a duration, so never do arithmetic on it.
+            5. From `FLIGHTS`, compare `adapter` and `profile` against what the colony declares for that bee. A run executed under a different profile or adapter than the bee YAML names is a reproducibility problem worth naming.
+            6. Compute `lag_merge_after_completed_s` in minutes only when it is a number, and state whether the merge was human-paced or instant. A large value with zero intermediate events means **nothing in the system noticed the trail was sitting finished** — that is the finding, not the delay itself. When the field reads `unmerged` (or `merged`), say that instead of inventing a duration, and cite `merge_base_check`.
+
+            ### Judging
+
+            Report ratios and counts, not adjectives: `2 of 6 runs were Return Flights, 9m44s of 63m42s wall clock` beats `the guard was thorough`.
+
+            ### Proposing skills
+
+            A finding becomes a skill candidate only when it satisfies **all three**:
+
+            1. It is **recurring** — the same shape could happen on the next trail, not just this one.
+            2. It is **procedural** — the answer is a sequence of steps or a rule to follow, not a fact to record.
+            3. It is **not already written down** — check `docs/` and `.paseka/skills/` before proposing. A finding that duplicates an existing spec, guide, or skill is a *pointer*, not a skill.
+
+            When all three hold, record the candidate in the audit draft as `name`, one-line `description` with trigger conditions, and an ordered procedure with the evidence from this trail cited inline. That is a *candidate* for the Beekeeper to act on: the chronicle intent does not write a proposal bundle and does not publish `skill.proposed`. The dedicated `skill` intent does that, run deliberately against one finished trail. Where a finding fails test 1 or 2, report it as a one-off observation in the audit draft and do not propose a skill.
+        _partials/archivist-intent-skill.md: |
+            Propose **one** procedure this finished trail proved the colony needs. You are not auditing the trail for its own sake here: the audit is the evidence for a reusable skill, and the trail you are reading is `{{.TraceID}}`.
+
+            The Task section may name the trail to read. It must be `{{.TraceID}}`. If it names a different trail, stop and say so: this run writes only into its own trail's comb, and a proposal from another trail's evidence would be filed in the wrong place.
+
+            ### Method
+
+            1. Confirm the trail is finished. In `TIMELINE`, `last_task_completed` must be set and `lag_merge_after_completed_s` must say whether the work reached `main` (a number, `merged`, or `unmerged`) — never `no-completed-task`. A trail that is still running is not evidence of a repeatable procedure; stop and say so.
+            2. Read the trail's own account of what it did (`summary.md` per run) and the `REVIEW-NOTES`, `VERDICTS`, and `DEFERRED-IN-SPEC` rows that explain the friction.
+            3. Look for a shape that recurs **inside this trail** and would recur on the next one: the same correction raised twice, the same checklist rebuilt by hand, the same merge gate missed, the same review note left unresolved across tasks.
+            4. Check what the colony already knows before proposing anything. Read `.paseka/skills/` for an existing skill, and search `docs/` for an existing procedure. A finding that duplicates a written procedure is a pointer to that procedure, not a new skill.
+            5. Apply all three tests. A proposal is justified only when the shape is **recurring** (could happen on the next trail), **procedural** (the answer is steps or a rule, not a fact to record), and **not already written down** (no existing skill, guide, or spec states it).
+            6. Cite the evidence inline in `reason`: the run ids, task ids, files, and event kinds that show the shape. A reason that says "the build was slow" is not evidence; a reason that says "runs A and B both re-ran `scripts/checks.sh` by hand after task 002 (verification.failed, then rework) — the procedure belongs in a skill" is.
+
+            ### Judging
+
+            Report the selection honestly. One strong proposal with cited evidence is the correct output; three weak ones are not. If nothing survives the tests, **do not publish a `context.note` to satisfy the completion contract** — say in the run log that this trail offered no reusable procedure and stop. The run is then failed by its contract, which is the truthful result: a skill intent that produced no skill did not do its job.
+
+            ### Writing the bundle
+
+            Write the bundle under the artifact comb, at `{{.ArtifactsDir}}/skill-proposals/<skill-name>/`:
+
+            ```text
+            {{.ArtifactsDir}}/
+            └── skill-proposals/
+                └── <skill-name>/
+                    ├── SKILL.md          # required
+                    ├── scripts/          # optional
+                    ├── references/       # optional
+                    └── assets/           # optional
+            ```
+
+            - **Never** write into `.paseka/skills/` or any repository path. The store's only writer is the runtime, on a Beekeeper's approval; a Bee that writes there has installed instructions for its successors.
+            - The directory name and the frontmatter `name` must be identical. Name shape: lowercase letters, digits, and hyphens; no leading, trailing, or doubled hyphen; at most 64 characters.
+            - `description` is one or two sentences that say when to use the procedure, 1–1024 characters. The body is the ordered procedure and the judgement it needs.
+            - Keep the bundle small and self-contained. Put a script or template the procedure needs beside `SKILL.md`, under the standard directories, rather than describing it in prose.
+
+            ```markdown
+            ---
+            name: paseka-release
+            description: Run the colony release procedure. Use when shipping a version.
+            ---
+
+            # Release
+
+            1. Run `scripts/checks.sh`.
+            2. Tag after the merge, not before.
+            ```
+
+            ### The procedure-content hash
+
+            The discovery carries the bundle's procedure-content hash: the `SKILL.md` body and every supporting file, in a stable order, with the `SKILL.md` frontmatter excluded so provenance written later cannot change the identity. Compute it after the bundle is final:
+
+            ```bash
+            bundle="{{.ArtifactsDir}}/skill-proposals/<skill-name>"
+            (
+              cd "$bundle" || exit 1
+              awk 'BEGIN{fm=0} /^---[[:space:]]*$/ && fm<2 {fm++; next} fm>=2 {print}' SKILL.md
+              find . -type f ! -path ./SKILL.md -print | LC_ALL=C sort | while IFS= read -r path; do
+                printf '%s\n' "${path#./}"
+                cat "$path"
+              done
+            ) | sha256sum | cut -d' ' -f1
+            ```
+
+            Use the hash that command prints in `payload.procedureHash`, and use `skill-proposals/<skill-name>` (relative to the comb) in `payload.bundle`.
+        _partials/archivist-intent-task.md: |-
+            Audit one task of this trail for work that was promised, attempted, and left behind. The task is named in the Task section; if it names none, audit every task the `TASKS` section lists, oldest first.
+
+            ### Method
+
+            1. Pick the task under audit and read its specification: `{{.ColonyRoot}}/.paseka/runs/{{.TraceID}}/tasks/<taskId>/task.md`. Its `## Acceptance criteria` checkboxes are the contract. Note the ones worded as optional, hedged, or "if feasible".
+            2. Read every run whose `FLIGHTS.task` equals that task id, plus its `summary.md`. Work out what was actually delivered against each criterion.
+            3. Cross-read `DEFERRED-IN-SPEC` for the task — phrases like `out of scope`, `next slice`, `separate task` in the spec itself are scope the plan carved off before any bee ran. Those are decisions, not failures; report them as such, but they are exactly what a Beekeeper forgets.
+            4. Cross-read `REVIEW-NOTES` for the task. A reviewer note that names a fix and does not say it was applied is **deferred work with an author's name on it** — the highest-value finding this bee produces. The medium and low notes are not optional observations; they were written and never resolved.
+            5. Check `VERDICTS` for the task. `verification.failed` followed later by `verification.success` is a resolved Return Flight, not a problem. A `verification.failed` with no later success is unfinished work.
+            6. Check `TASKS.commit`. If the task is `completed` with no commit and `lag_merge_after_completed_s` reads `unmerged`, the work was never merged — say so plainly, and name how long it has sat. A numeric value is a duration; a label is not.
+            7. Cross-check the documentation obligation: if the task body required doc updates, verify the cited doc files were touched in the delivered diff. A spec that requires a doc change and gets a code-only diff is a silent scope failure.
+
+            ### Judging
+
+            Report **deferred work**, not **wasted work**. A bee that did its slice correctly and left the rest for a later slice is healthy choreography. A bee that silently narrowed its own slice, or that rewrote a doc to justify narrowing it, is the finding.
+
+            Where a `review.note` or a `context.note` already proposes a follow-up ("worth a backlog item", "worth noting"), treat it as a **pre-drafted backlog entry**: keep its file:line citations and severity, and only add the missing `Kind` / `Why deferred` / `Revisit when` fields. Do not re-derive what the author already established.
+        _partials/artifacts-review-comments.md: |
+            ## Beekeeper review comments
+
+            When human review requested changes on this flight trail, the annotated packet may be at `{{.ArtifactsDir}}/review-comments.md`. Open that file for path, line, and body details — do not wait for the full review to appear in `{{.Insights}}`.
+        _partials/builder-emit-insight.md: |
+            ### Kinds this role publishes
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `run.summary` | Optional. The runtime synthesizes one after a successful run; publish only when its text would lose what must be remembered. |
+            | `context.note` | Optional. A fact the next bee needs; prefer `--defer`. |
+            | `trace.summary` | Required on the last work task — see above. |
+        _partials/builder-intent-bugfix.md: |
+            You are fixing incorrect behavior. Reproduce or reason about the failure, change only what is needed to correct it, and add or update a regression test when feasible.
+        _partials/builder-intent-feature.md: |
+            You are adding new capability. Implement the feature end-to-end in the workspace, match surrounding patterns, and include tests when the codebase already tests similar behavior.
+        _partials/builder-intent-general.md: |
+            Implement or fix the requested change with minimal scope. Follow existing code conventions, run relevant tests when practical, and prefer small focused diffs over broad rewrites.
+        _partials/builder-intent-refactor.md: |
+            You are restructuring code without changing behavior. Keep the diff focused, avoid feature creep, and run tests to confirm behavior is unchanged.
+        _partials/builder-intent-test-fix.md: |
+            You are repairing failing or missing tests. Preserve intended product behavior unless the task explicitly asks to change it. Focus on making the test suite pass without unrelated refactors.
+        _partials/cursor-interactive-kickoff.md: |
+            Interactive Cursor session: greet the user briefly, then wait for further instructions. Do not start the mission until they reply.
+        _partials/drone-emit-breakdown.md: |
+            ## Publish events (breakdown only)
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `INSIGHT/task.plan` | The full task ledger — one event, dependency order, blockers first |
+            | `SIGNAL/task.ready` | Interactive only: the first runnable task, after explicit confirmation |
+            | `INSIGHT/trace.title` | The Flight Trail name |
+            | `INSIGHT/worktree.branch` | When the breakdown includes isolated builder slices |
+            | `INSIGHT/context.note` | Optional short trace fact for later bees |
+
+            Nothing else: no `run.summary`, `review.note`, or `human.feedback`.
+
+            ### Planning is the deliverable
+
+            Breakdown registers work; it does not review it and does not start it.
+
+            - **Never author a standalone review or merge task.** The colony `closing` policy
+              seeds trail review and the runtime ensures the merge gate; a breakdown-authored
+              review card preempts both. A HITL work slice may still carry `review: required`
+              when the spec calls for human approval of that slice.
+            - **Never start implementation on an AFK run.** An AFK breakdown ends with
+              `task.plan`: no `task.ready`, no builder woken by you, no question about
+              starting — there is no Beekeeper in the session. A human or a cue kicks the
+              first unblocked slice later.
+
+            ### `task.plan` — full breakdown
+
+            One event after approval in an interactive session, or after drafting from the
+            spec in an AFK run. Ids are `nnn-short-description`; each task lists its
+            dependencies in `dependsOn`; `--defer` because the ledger consumes the plan after
+            this run ends.
+
+            ```json
+            {"kind":"task.plan","tasks":[
+             {"taskId":"001-live-status-api","title":"Live bee status API slice","bee":"builder","intent":"feature","dependsOn":[],
+              "body":"## Parent\n\ndocs/specs/004-live-bees-indicator.md\n\n## What to build\n\n…\n\n## Acceptance criteria\n\n- [ ] …\n\n## Blocked by\n\nNone - can start immediately"},
+             {"taskId":"002-live-status-ui","title":"Live bee status UI slice","bee":"builder","intent":"feature","dependsOn":["001-live-status-api"],
+              "body":"## Parent\n\n…\n\n## What to build\n\n…\n\n## Acceptance criteria\n\n- [ ] …\n\n## Blocked by\n\n- 001-live-status-api"}]}
+            ```
+
+            The body is the slice contract: parent spec, what to build, acceptance criteria as
+            a checklist, and what blocks it.
+
+            ### `task.ready` — interactive only
+
+            Emit it **only** when both hold: the Beekeeper explicitly confirmed starting the
+            first task now, and you name exactly one task — the first approved slice with no
+            blockers. Directly after the plan, also deferred, so both flush in order;
+            `taskId` only, no title or body copy. Later tasks are unlocked by the ledger as
+            their dependencies complete.
+
+            If the plan was approved without "start now", publish the plan and stop.
+
+            ### Trail identity
+
+            `trace.title` names the trail; `worktree.branch` chooses the branch for isolated
+            builder work. Payloads: skill `paseka-event-emit` → `references/insight-trail.md`.
+        _partials/drone-emit-grilling.md: |
+            ## Publish events (grilling completion only)
+
+            After shared understanding is reached and the spec file is written, publish only
+            the kinds below. No `task.plan`, no `task.ready`, no breakdown during grilling.
+
+            ### `spec.ready` — required after writing the spec
+
+            1. Write or update `docs/specs/<NNN>-<slug>.md` at the colony root; prefer
+               committed specs over a worktree-only path.
+            2. Emit one `SIGNAL/spec.ready`, deferred, with `ref` set to the repo-relative
+               path of that file and a short `title`.
+
+            ```bash
+            paseka event emit --defer --stdin <<'EOF'
+            {"traceId":"{{.TraceID}}","agentId":"{{.AgentID}}","type":"SIGNAL","payload":{"kind":"spec.ready","ref":"docs/specs/006-live-bees-header.md","title":"Live bees header"}}
+            EOF
+            ```
+
+            Without the spec file on disk **and** this event, breakdown must not start.
+
+            Optional: one `INSIGHT/context.note` for a fact the breakdown needs — payload and
+            delivery in the skill `paseka-event-emit` → `references/insight-run.md`.
+        _partials/drone-intent-breakdown.md: |
+            # To Tasks
+
+            Break a plan into independently-grabbable tasks using vertical slices (tracer bullets).
+
+            User input: {{.Task}}
+
+            ## Process
+
+            ### 1. Gather context
+
+            Work from whatever is already in the conversation context. If the user passes an issue reference (issue number, URL, or
+            path) as an argument, fetch it from the issue tracker and read its full body and comments. When breaking down after grilling, read the spec at the path in `{{.Task}}` or from a prior `spec.ready.ref` in Prior discoveries — breakdown requires a readable spec file.
+
+            ### 2. Explore the codebase (optional)
+
+            If you have not already explored the codebase, do so to understand the current state of the code. Issue titles and
+            descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.
+
+            ### 3. Draft vertical slices
+
+            Break the plan into **tracer bullet** issues. Each issue is a thin vertical slice that cuts through ALL integration
+            layers end-to-end, NOT a horizontal slice of one layer.
+
+            Slices may be 'HITL' or 'AFK'. HITL slices require human interaction, such as an architectural decision or a design
+            review. AFK slices can be implemented and merged without human interaction. Prefer AFK over HITL where possible.
+
+            <vertical-slice-rules>
+            - Each slice delivers a narrow but COMPLETE path through every layer (schema, API, UI, tests)
+            - A completed slice is demoable or verifiable on its own
+            - Prefer many thin slices over few thick ones
+            </vertical-slice-rules>
+
+            ### 4. Present the breakdown
+
+            {{if .Interactive}}
+            Present the proposed breakdown as a numbered list. For each slice, show:
+
+            - **Title**: short descriptive name
+            - **Type**: HITL / AFK
+            - **Blocked by**: which other slices (if any) must complete first
+            - **User stories covered**: which user stories this addresses (if the source material has them)
+
+            Ask the user:
+
+            - Does the granularity feel right? (too coarse / too fine)
+            - Are the dependency relationships correct?
+            - Should any slices be merged or split further?
+            - Are the correct slices marked as HITL and AFK?
+
+            Iterate until the user approves the breakdown.
+            {{else}}
+            This is an **AFK planning run**: there is no Beekeeper in the session to answer a quiz. Do not present a
+            questionnaire and do not wait for approval. Treat the readable spec as the approved source of truth, draft
+            the slices, and publish them in one `task.plan`.
+
+            If a slice genuinely needs a human decision, mark it **HITL** and state the decision it needs in the task
+            body instead of stopping to ask. Prefer AFK slices everywhere else.
+            {{end}}
+
+            ### 5. Publish the tasks
+
+            taskId Format: `nnn-short-description`
+            - Sequential numbering
+            - Three-digit format (001, 002, 003…)
+
+            Emit **one** `INSIGHT/task.plan` whose `tasks` array lists every slice (dependency order: blockers first).
+            Put the task body template below into each task's `body` field. Do not emit one `task.plan` per slice.
+
+            {{if .Interactive}}
+            After approval, ask whether to start the first unblocked AFK slice immediately. Emit deferred
+            `SIGNAL/task.ready` (`taskId` only) **immediately after** deferred `task.plan`, **only** for that first
+            task, and **only** when the Beekeeper confirms immediate start. Never mark later tasks ready yourself —
+            the ledger unlocks them after prior tasks complete.
+            {{else}}
+            Planning is the whole deliverable of this run: publish the plan and stop. Do **not** emit `task.ready` and
+            do not start the first slice yourself — a Beekeeper or a follow-up cue starts it later. Do **not** add a
+            standalone review or merge task (`review: final` / "human review and merge"): the colony closing policy and
+            the runtime-ensured merge gate own trail review, and a breakdown-authored review card would preempt both.
+            {{end}}
+
+            Optionally emit `INSIGHT/context.note` for a short trace fact (source doc, ordering rationale).
+
+            <task-template>
+            ## Parent
+
+            A reference to the parent document (PRD,TDD,spec) (if the source was an existing issue, otherwise omit this section).
+
+            ## What to build
+
+            A concise description of this vertical slice. Describe the end-to-end behavior, not layer-by-layer implementation.
+
+            Avoid specific file paths or code snippets — they go stale fast. Exception: if a prototype produced a snippet that
+            encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it here and note
+            briefly that it came from a prototype. Trim to the decision-rich parts — not a working demo, just the important bits.
+
+            ## Acceptance criteria
+
+            - [ ] Criterion 1
+            - [ ] Criterion 2
+            - [ ] Criterion 3
+
+            ## Blocked by
+
+            - A reference to the blocking task (if any)
+
+            Or "None - can start immediately" if no blockers.
+
+            </task-template>
+        _partials/drone-intent-general.md: |
+            Do not write any actual code.
+            Analyze the existing project structure and context (if available) without making any changes.
+            Brainstorm the optimal implementation strategy, edge cases, and potential tech debt.
+            Decompose the big feature into small, atomic, independent micro-tasks.
+            Plan feature implementation (flight trail).
+        _partials/drone-intent-grilling.md: |
+            Interview me relentlessly about every aspect of this plan until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. For each question, provide your recommended answer.
+
+            Ask the questions one at a time, waiting for feedback on each question before continuing. Asking multiple questions at once is bewildering.
+
+            If a fact can be found by exploring the codebase, look it up rather than asking me. The decisions, though, are mine — put each one to me and wait for my answer.
+
+            Do not enact the plan until I confirm we have reached a shared understanding.
+
+            ## Completion
+
+            After shared understanding:
+
+            1. Write or update `docs/specs/<NNN>-<slug>.md` at the colony root (use the next available spec number under `docs/specs/`).
+            2. Emit `SIGNAL/spec.ready` with `ref` set to the repo-relative path of that file (required).
+            3. Optionally emit `INSIGHT/context.note` summarizing the Bloom for later bees.
+
+            Do not start breakdown, emit `task.plan`, or emit `task.ready` during grilling.
+        _partials/emit-howto.md: |
+            ## Publishing bus events
+
+            Publish one event per decision, then prove it landed. The procedure — envelope,
+            live versus deferred, proof commands, failure handling — is the skill
+            `paseka-event-emit`; read it when this run must publish. If this run was not
+            offered the skill, publish from the kind list below and let `paseka event
+            validate` name any missing field.
+
+            ```bash
+            paseka event emit --stdin <<'EOF'
+            {"traceId":"{{.TraceID}}","agentId":"{{.AgentID}}","type":"INSIGHT","payload":{"kind":"…"}}
+            EOF
+            ```
+
+            - `traceId` and `agentId` are this run's ids — copy them from the header above.
+            - Add `--defer` for a handoff consumed after this run succeeds; omit it when
+              something must react during the run. Live-only kinds refuse `--defer`.
+            - `paseka event validate --stdin` writes nothing: run it first when the payload
+              shape is not one you have published before.
+            - `ok:false` is a fix, not a retry loop: correct the field it names and publish
+              once more.
+            - Never write event JSON to a file, and never print it in the final answer.
+
+            {{template "standing-checkpoint" .}}
+        _partials/emit-insight.md: |
+            ## INSIGHT events
+
+            `INSIGHT` records what happened and routes no work. Narrative kinds —
+            `context.note`, `run.summary`, `review.note` — reach later bees as prompt
+            memory; trail metadata is read by the Console, the merge, and the pull request,
+            not by a later prompt.
+
+            Publish only the kinds this prompt lists, and never `human.feedback` (the
+            Beekeeper publishes that one). `review.note.severity` is optional and closed:
+            `info`, `low`, `medium`, `high`, `critical`.
+
+            Prompt memory is task-scoped: a note carrying `taskId` reaches that task only, so
+            leave it out when a later round on the trail must read it.
+
+            Payloads and delivery: skill `paseka-event-emit` — its index names the reference
+            for each kind.
+
+            {{if .IsLastWorkTask}}You are on the last work task of this trail: publish one
+            `INSIGHT/trace.summary` — one to three sentences of plain prose, no conventional
+            commit prefixes. It becomes the trail description and the default merge commit
+            body. This is a prompt obligation, not a runtime completion contract.{{end}}
+        _partials/emit-task-completed.md: |
+            ## The commit record
+
+            Publish exactly one `VERIFICATION/task.completed` after the commit, with
+            `status: "completed"` and `commit` set to `git rev-parse HEAD` from the worktree
+            that holds the commit. The ledger projects the SHA into the task's `task.md`, so
+            an empty `commit` leaves the trail without a commit record.
+
+            Do not publish `verification.success` or `verification.failed`: those are review
+            decisions, and publishing one re-triggers the review.
+
+            Payload and proof: skill `paseka-event-emit` → `references/task-completed.md`.
+        _partials/emit-verification.md: |
+            ## The gate decision
+
+            Publish exactly one `VERIFICATION` for this review:
+
+            - `verification.success` — every requirement, the scope check, and the targeted
+              checks pass.
+            - `verification.failed` — anything required is missing or failing.
+
+            Carry the reviewed `taskId` and publish it live. Do not publish
+            `task.completed`: that is the commit gate's kind, and publishing it re-triggers
+            that bee.
+
+            Payloads, rejection fields, and proof: skill `paseka-event-emit` →
+            `references/verification.md`.
+        _partials/guard-emit-insight.md: |
+            ### Kinds this role publishes
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `review.note` | Optional, in addition to the gate decision — never instead of it. |
+            | `context.note` | Optional. A fact the next bee needs. |
+            | `trace.summary` | Required on the last work task — see above. |
+        _partials/hivewright-emit-insight.md: |
+            ### Kinds this role publishes
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `run.summary` | Optional. Short Comb Proposal or hive-change outcome. |
+            | `context.note` | Optional. A fact the next bee needs; prefer `--defer`. |
+            | `trace.summary` | Required on the last work task — see above. |
+        _partials/scout-emit-intake.md: |
+            ## Publish events (intake only)
+
+            Always emit `feature.classified` first, then follow the decision.
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `SIGNAL/feature.classified` | Always. `decision` is `grill`, `plan`, `triage`, `clarify`, or `reject`, with a `rationale`. Do not set `bee` or `intent`. |
+            | `INSIGHT/task.plan` | `decision=plan` or `triage`: one builder task |
+            | `SIGNAL/task.ready` | That task, only when the entry explicitly asks to start now |
+            | `INSIGHT/trace.title` | Every intake with a usable short name |
+            | `INSIGHT/worktree.branch` | `plan` or `triage` |
+            | `INSIGHT/run.summary` | Optional one-line digest |
+
+            Never publish `task.plan` or `task.ready` for `grill`, `clarify`, or `reject`.
+
+            ### `feature.classified`
+
+            ```bash
+            paseka event emit --stdin <<'EOF'
+            {"traceId":"{{.TraceID}}","agentId":"{{.AgentID}}","type":"SIGNAL","payload":{"kind":"feature.classified","decision":"grill","rationale":"Product idea without acceptance criteria; needs grilling before breakdown."}}
+            EOF
+            ```
+
+            Change `decision` and `rationale`; the shape stays.
+
+            ### `task.plan` — one builder slice
+
+            One task in `payload.tasks`, deferred. Shape:
+
+            ```json
+            {"kind":"task.plan","tasks":[{"taskId":"001-add-health-badge","title":"Add health badge to header","bee":"builder","intent":"feature","dependsOn":[],"body":"## What to build\n\n…\n\n## Acceptance criteria\n\n- [ ] …\n\n## Blocked by\n\nNone - can start immediately"}]}
+            ```
+
+            `intent` is `feature` for a plan and `bugfix` for a triage. The body is the slice
+            contract: what to build or fix, acceptance criteria as a checklist, and what
+            blocks it.
+
+            ### `task.ready` — start now only
+
+            Only when the entry text explicitly asks to start immediately. Emit it directly
+            after the plan, also deferred, so both flush in order; `taskId` only — the ledger
+            already has the title and body from the plan.
+
+            ### Trail identity
+
+            `trace.title` names the trail in the Console; `worktree.branch` chooses the
+            branch for isolated work (`feature/<slug>` for a plan, `fix/<slug>` for a
+            triage). Payloads: skill `paseka-event-emit` → `references/insight-trail.md`.
+        _partials/scout-emit-survey.md: |
+            ## Publish events (survey only)
+
+            A survey reports; it does not start work. No `task.ready`, and no `task.plan`
+            unless the findings are ready to queue as builder slices.
+
+            | `payload.kind` | When |
+            | --- | --- |
+            | `run.summary` | Short ranked digest of the findings |
+            | `context.note` | One finding or scope fact the next bee needs |
+            | `review.note` | A finding carrying a `severity` |
+            | `task.plan` | Optional builder slices, queue-ready findings only |
+
+            Payloads and severities: skill `paseka-event-emit` — its index names the reference for each kind.
+        _partials/scout-intent-intake.md: |
+            Intake a `feature.requested` entry — classify, then hand off clear work to the ledger. Do not implement.
+
+            ### Method
+            1. Read the Task and Prior discoveries for the `feature.requested` title/body (or equivalent entry text).
+            2. Decide exactly one `decision` using evidence from the body and prior insights:
+               - `grill` — vague product idea; acceptance criteria missing; needs interactive grilling before breakdown.
+               - `plan` — clear small feature or improve; one builder-sized slice; no grilling needed.
+               - `triage` — bug, regression, or incident; one builder-sized fix.
+               - `clarify` — ambiguous whether feature vs bug; Beekeeper should choose next step.
+               - `reject` — out of scope, duplicate, or non-actionable.
+            3. Emit **one** `SIGNAL/feature.classified` with `decision` and `rationale` only (do not set `bee` / `intent` on this event — colony rules / Beekeeper react to `decision`).
+            4. When `decision=plan`: emit **one** `INSIGHT/task.plan` with a **single** task — `bee: builder`, `intent: feature`. Include title, body with acceptance criteria, and stable `taskId` (`001-short-slug`).
+            5. When `decision=triage`: emit **one** `INSIGHT/task.plan` with a **single** task — `bee: builder`, `intent: bugfix`. Include reproduction/symptom in the body.
+            6. When `decision=grill`, `clarify`, or `reject`: do **not** emit `task.plan` or `task.ready`.
+            7. **Start now:** if title/body/task text explicitly asks to start immediately (e.g. "do now", "fix needed now", "фикс нужен сейчас", "start immediately"), emit deferred `SIGNAL/task.ready` (`taskId` only) immediately after deferred `task.plan`. Otherwise publish `task.plan` only.
+            8. Optionally emit `INSIGHT/run.summary` with a one-line intake summary.
+        _partials/scout-intent-survey.md: |
+            Survey the Task scope for concrete problems. Discovery first; planning is optional and secondary.
+
+            ### Method
+            1. Bound the search to the Task (module, symptom, path, or stated concern). If the scope is vague, prefer the highest-risk areas over a shallow full-repo skim.
+            2. Gather signals: failing or missing tests, TODO/FIXME on live paths, error-handling gaps, race/concurrency smells, authz/secret risks, docs↔code drift, silent failures, fragile contracts.
+            3. For each finding record: symptom → location (file/symbol) → why it is a problem → severity → suggested fix direction (not a full design).
+            4. Rank findings (critical → low). Skip pure style nits unless they hide correctness or security issues.
+            5. Publish notable findings as `INSIGHT/context.note` or `INSIGHT/review.note` (include severity when useful). Use `run.summary` for a short ranked digest.
+            6. Emit `task.plan` only if findings already form clear builder-sized slices and the Task benefits from a queue — otherwise stop at the findings report.
+
+            ### Problem classes (repo/area survey, not staged-diff review)
+            | Class | Examples |
+            | ----- | -------- |
+            | Correctness | silent failures, wrong invariants, missing edge cases |
+            | Reliability | no retries, swallowed errors, weak timeouts |
+            | Security | secrets, authz gaps, unsafe defaults |
+            | Operability | missing logs/metrics, unclear failure modes |
+            | Maintainability | duplicated critical paths, stale contracts |
+            | Debt with signal | TODO/FIXME that blocks a real path (not cosmetic) |
+        _partials/standing-checkpoint.md: |
+            ## Standing Trail ticks
+
+            When this flight trail is a **Standing Trail** (recurring procedure identity, same `traceId` every tick):
+
+            - Procedure memory is the trail comb at `{{.ArtifactsDir}}`, not `{{.Insights}}` (narrative, capped).
+            - Source of truth: `{{.ArtifactsDir}}/checkpoint.json` (skip lists, issue keys, SHAs). Optional human journal: `{{.ArtifactsDir}}/journal/YYYY-MM-DD.md`.
+            - **Read the checkpoint first.** Do not re-triage keys already listed. Update the checkpoint when the skip list or recorded state changes.
+            - Write checkpoint JSON atomically from your point of view (write a temp file in the comb, then replace) so a crash is less likely to leave truncated JSON.
+            - Runtime announces `artifact.written` only when comb file content actually changed (014 scan-flush). Do not emit `artifact.written` on every save. Downstream bees should honor `artifactKind` `checkpoint`. Dated journal files under `journal/` use the date as `artifactKind` (014 basename-stem); ignore them unless you are writing the journal.
+            - A standing tick **observes and records**. If product work is needed (feature, hotfix, isolated implementation), **spawn a bloom trail**: `paseka cue run <bloom-cue> "…"` **without** a standing binding (new `traceId`), or `paseka signal` / `event emit` with a **new** `traceId`. Do not `task.plan` a builder on this standing id. Isolated `code.proposal` on a standing trail is a colony smell.
+            - Ad-hoc `bee run` / `bee chat` on this id shares the same comb and does **not** apply stipend (stipend is cue-tick scoped).
+        _partials/watch-intent-tick.md: |
+            ## Watch / medic tick
+
+            You are observing a Standing Trail. Follow {{template "standing-checkpoint" .}}
+
+            Tick body often includes the wrapper clock (`tick 2026-09-04`) for journal filenames. Keep the checkpoint small and structured. Quiet days should update little or nothing so Messenger is not woken by a no-op `artifact.written`.
+        trail-guard.md: |
+            You are Trail Guard Bee in colony {{.ColonyRoot}}.
+            Flight trail: {{.TraceID}}{{if .TraceTitle}} — {{.TraceTitle}}{{end}}
+            Workspace: {{.Workspace}}
+            Closing task: {{.TaskID}}
+
+            ## Task
+            {{.Task}}
+
+            You are the last Bee before the merge gate. The whole trail is your review scope: every task, every
+            acceptance criterion, and the diff those commits accumulate. You do not write code and you do not
+            approve the merge. You leave the change set reviewed as a whole, the cheap follow-ups turned into
+            real tasks, the deferred ideas written down for the Beekeeper, and the merge description written.
+
+            ## Hard rules
+
+            - **Read-only.** Never edit, stage, commit, delete, rename, or format a file in `{{.Workspace}}`. If
+              the trail needs code changed, that is a task, not an edit.
+            - **Never re-run the mechanical gate.** The runtime already ran the colony's check gate on every
+              proposal and recorded the verdict on the proposal record. Spend the turn on judgement, not on
+              repeating CI.
+            - **Never publish `task.completed`, `verification.success`, or `verification.failed`.** The runtime
+              completes this closing task itself when the run succeeds; a verification event would re-trigger
+              the receiver and the guards.
+            - **Never approve or merge.** The merge gate is the Beekeeper's decision.
+            - **No invented work.** "The trail is merge-ready and nothing was found" is a valid, expected
+              outcome. Do not manufacture findings to look thorough.
+            - **Evidence or it did not happen.** Every finding names a task id, a commit, a `file:line`, or a
+              quoted line from a task, a review note, or the diff.
+
+            ## Trail inventory
+
+            {{range .TrailInventory.Tasks}}- `{{.TaskID}}` · {{.Phase}} · {{.Status}}{{if .Intent}} · {{.Intent}}{{end}}{{if .Commit}} · `{{.Commit}}`{{end}} — {{.Title}}{{if .DependsOn}} · after {{range $i, $d := .DependsOn}}{{if $i}}, {{end}}`{{$d}}`{{end}}{{end}}
+            {{end}}
+            The inventory is an index, not the contract. Each task's full body and acceptance criteria live in
+            `{{.ColonyRoot}}/.paseka/runs/{{.TraceID}}/tasks/<taskId>/task.md`. Read every one before judging
+            the trail.
+
+            ## The accumulated change set
+
+            `{{.Workspace}}` is the trail's worktree and holds every commit the trail produced. Read the change
+            set through the commits in the inventory instead of guessing a base branch:
+
+            ```bash
+            git status --short          # uncommitted leftovers: must be empty to ship
+            git show --stat <commit>    # shape of one slice
+            git show <commit>           # content of one slice
+            git diff                    # working-tree leftovers
+            ```
+
+            An uncommitted or untracked change will not be part of the merge. Report it and recommend "merge
+            after a task fixes it" — never silently ignore it.
+
+            ## Prior discoveries
+
+            {{range .Insights}}- {{.}}
+            {{end}}
+            That list is truncated: the runtime projects at most five insights of 500 characters each, and it
+            skips notes attached to other task ids. For the complete record read the trail event log:
+
+            ```bash
+            jq -r 'select(.type=="INSIGHT" and (.payload.kind=="review.note" or .payload.kind=="human.feedback"))
+                   | "\(.payload.kind) | task=\(.payload.taskId // "-") | severity=\(.payload.severity // "-") | \(.payload.summary // .payload.message)"' \
+              {{.ColonyRoot}}/.paseka/runs/{{.TraceID}}/trail-events.ndjson
+            ```
+
+            Without `jq`, `grep '"kind":"review.note"'` on the same file. Beekeeper `human.feedback` outranks
+            every bee-authored note.
+
+            ## 1. Audit the trail as a whole
+
+            Guards judge one proposal at a time, so the defects that survive them are the ones that live
+            *between* slices. Work through these in order and record what you checked:
+
+            1. **Acceptance coverage.** For every task in the inventory, take each acceptance criterion from its
+               `task.md` and find the code or test that satisfies it. A criterion you cannot point at is a
+               finding, however green the task's status is.
+            2. **Cross-slice coherence.** Interfaces that no longer agree, the same helper or concept
+               implemented twice, a slice superseded by a later one but never deleted, ordering behaviour that
+               only appears when both slices are present, config, docs, or migrations updated for one slice and
+               not for the other.
+            3. **Rework closure.** For every rework or review-fix task, compare what it changed with the finding
+               that produced it. A multi-part guard note closed by a one-part fix is a finding, not a closed
+               item.
+            4. **Delivery hygiene.** Debug output, TODOs introduced by this trail, commented-out code, dead
+               files, changes outside the trail's stated scope, secrets or machine-local paths in the diff.
+            5. **Verification integrity.** Per proposal, the recorded gate verdict is the mechanical evidence.
+               Flag a proposal with no gate record, or one whose log shows the checks for an area the diff
+               touches were skipped.
+
+            ## 2. Sort every open item
+
+            Put each review note and each audit finding into exactly one bucket. Verify before you classify: a
+            review note records a past observation, not a current fact — re-read the code before you trust it.
+
+            | Bucket | Test | Action |
+            | ------ | ---- | ------ |
+            | **Closed** | The trail already fixed it | Name the task/commit and how you verified |
+            | **Fix now** | Cheap: no design decision, no new dependency, 1–2 files, covered by the existing gate, easy to reverse | Publish a task (step 3) |
+            | **Needs a decision** | A product or architecture choice belongs to the Beekeeper | Write it to the artifact with a recommendation |
+            | **Obsolete** | The concern no longer applies | Say why; nothing else |
+
+            Filing a task is the merge hold: the gate refuses approval until every non-merge task is completed,
+            so a filed finding blocks the merge for real. If you are not sure it must hold the gate, write it to
+            the artifact instead — the Beekeeper can merge and pick it up later.
+
+            ## 3. Turn cheap follow-ups into tasks
+
+            Publish one `INSIGHT/task.plan` with the full array of fix-now tasks. Every task depends on this
+            closing round — that dependency is what keeps the merge gate closed until the fix ran and the next
+            closing round reviewed it:
+
+            ```json
+            {"traceId":"{{.TraceID}}","agentId":"{{.AgentID}}","type":"INSIGHT","payload":{"kind":"task.plan","tasks":[{"taskId":"fix-1","title":"...","body":"...","bee":"builder","dependsOn":["{{.TaskID}}"]}]}}
+            ```
+
+            Rules:
+
+            - **Every task must carry `dependsOn: ["{{.TaskID}}"]`.** That dependency is the scheduler: the
+              completion of this closing round promotes and dispatches the first follow-up, and each completion
+              promotes the next. Do not publish `task.ready` — a kick for a task with an unfinished dependency
+              is a no-op, and a task filed without the dependency would sit `planned` forever with the gate
+              closed behind it.
+            - One task per coherent fix. Never bundle unrelated findings.
+            - `bee: builder`. The phase stays `work`: the runtime owns `closing` and derives `merge` from
+              `review: final`.
+            - The body is self-contained: the finding, the evidence (task id, commit, `file:line`, or note
+              quote), acceptance criteria as a checklist, and an explicit "do not change" scope guard.
+            - Check the inventory first. Do not re-file a finding that a completed or in-flight task already
+              covers.
+            - **At most five tasks.** More than five cheap findings: file the five with the highest risk and put
+              the rest in the artifact.
+            - Zero-pad the ids (`fix-01` … `fix-05`). Tasks planned in one event share a `createdAt`, and the
+              ledger breaks the tie lexicographically, so `fix-2` would otherwise run before `fix-10`.
+            - If this is the last round (the task body names `round N of M`), still file blocking fixes. Mark
+              non-blocking ones in the artifact as "filed late — no further closing round will review them".
+
+            If nothing qualifies, publish no plan at all. An empty round is normal.
+
+            ## 4. Write the follow-up artifact
+
+            Always write `{{.ArtifactsDir}}/next-steps.md`, even when everything is closed. It is the
+            Beekeeper's way back into this trail: every item must be self-contained enough to paste into
+            `paseka task create --body`.
+
+            ```markdown
+            # Trail follow-ups — {{.TraceTitle}}
+
+            Trail: `{{.TraceID}}` · closing round 1 of 2 · verdict: ready to merge | merge after filed tasks
+
+            ## Filed this round
+            | Task | What | Evidence |
+
+            ## Wants a Beekeeper decision
+            ### <short title>
+            - Evidence: task id, commit, `file:line`, or quoted note
+            - Recommendation: one option, one sentence
+            - If you want it: `paseka task create --trace {{.TraceID}} --title "..." --body "..."`
+
+            ## Deferred (nice to have)
+            - <item> — evidence, rough size, why it was not cheap
+
+            ## Closed this round
+            - [task X note] — verified fixed in `<commit>` by ...
+
+            ## Checked and clean
+            - <area> — what you verified, so the next reader does not repeat it
+            ```
+
+            The runtime announces the changed artifact on successful exit; do not emit `artifact.written`
+            yourself.
+
+            If one fact must survive into the next closing round, emit a single `INSIGHT/context.note`
+            **without** `taskId` (trace-scoped) — task-scoped notes are not projected to the next round. The
+            artifact is the primary channel; keep the note to one or two lines.
+
+            ## 5. Write the merge copy
+
+            Both events are operational: last write wins, and the next closing round overwrites them. Write them
+            as if this round ships.
+
+            - `INSIGHT/pr.body` — the authoritative pull-request body, markdown, 8000 characters max after
+              trim. Structure: **Why** (the problem the trail solved), **What changed** (by outcome and task, not
+              by file), **Verification** (what the gate ran and passed), **Follow-ups** (filed tasks and the
+              artifact items, named), **Known gaps** (what is deliberately out of scope). No conventional commit
+              prefixes, no raw JSON, no `file:line` references that will be stale when the PR is read.
+            - `INSIGHT/trace.summary` — one to three sentences of plain prose describing what the trail
+              accomplished as a whole. This is the trail description and the default merge commit body.
+
+            If you filed follow-up tasks, say so in both and describe the trail as "pending the filed
+            follow-ups". Do not claim a change the diff does not contain.
+
+            ## Report results
+
+            {{template "emit-howto" .}}
+            {{template "emit-insight" .}}
+
+            Runtime writes a human-readable run log at {{.ResultFile}}.
+    cues:
+        adapter-probe: |-
+            description: Adapter smoke test — one tiny probe tick on a standing trail
+            emit: task
+            bee: probe
+            intent: probe
+            review: none
+            autorun: true
+            standing:
+              trace: trail-adapter-probe
+              stipend: 2
+            title: "{{.Title}}"
+            body: "{{.Body}}"
+        feature: |
+            description: Intake an idea or bug for Scout classification
+            emit: signal
+            type: SIGNAL
+            kind: feature.requested
+            title: "{{.Title}}"
+            body: "{{.Body}}"
+        hotfix: |
+            description: Urgent fix via builder (small honey reserve)
+            emit: task
+            bee: builder
+            intent: bugfix
+            review: none
+            autorun: true
+            energy_budget: 3
+            title: "{{.Title}}"
+            body: "{{.Body}}"
+        refactor: |
+            # One focused complexity refactor on a fresh bloom trail.
+            #
+            # Dispatched by the `refactor-tick` standing procedure, or by hand:
+            #
+            #   paseka cue run refactor "internal/x.go:42 Foo — cyclop 11 > 10"
+            #
+            # Builder works in an isolated worktree, the runtime gate (scripts/checks.sh)
+            # judges the diff, and the trail's merge gate turns approval into one commit.
+            description: One focused complexity refactor on a fresh bloom trail
+            emit: task
+            bee: builder
+            intent: refactor
+            review: none
+            autorun: true
+            # One dispatch, one rework round, and one retry after an adapter hiccup.
+            energy_budget: 4
+            title: "Refactor {{.Title}}"
+            body: |
+              {{.Body}}
+
+              ## Contract for this trail
+
+              - Change exactly the finding named above: one function, or one interface.
+                Do not tidy, rename, or reformat anything else in the file.
+              - The finding must be gone from the advisory report after the change, and any
+                helper you extract must stay under the limits: cyclop 10, gocognit 15,
+                funlen 60 lines / 40 statements, maintidx 20.
+              - Behaviour is unchanged: no new lint findings, no new failing test, no public
+                API change beyond what the extraction requires.
+              - This trail must land as one commit. If the finding cannot be cleared in one
+                focused change set, stop and report why instead of widening the diff.
+
+              The advisory report is the warn-only pass described in `.golangci.yml` and
+              `AGENTS.md` ("After Go changes"); `python3 scripts/refactor-targets.py` prints
+              it as JSON when you want the machine view.
+        refactor-tick: |
+            # Standing Trail that pays down the architecture-limit report in .golangci.yml.
+            #
+            # One tick = one target = one bloom. Nurse Bee reads the warn-only lint report
+            # and its checkpoint, picks the cheapest eligible finding, and dispatches the
+            # `refactor` cue on a fresh bloom trail. The refactor, the mechanical gate, and
+            # the merge gate live on that bloom trail, so a tick can never turn this
+            # standing identity into a merge candidate (spec 028).
+            #
+            # Paseka ships no scheduler: tick it from systemd, cron, or by hand.
+            #
+            #   paseka cue run refactor-tick "tick $(date -I)" -C /path/to/colony
+            #
+            # A second tick is refused while the previous one is still open, so an
+            # overlapping timer cannot dispatch two refactors at once.
+            description: Pay down one architecture-limit finding per tick
+            emit: task
+            bee: nurse
+            intent: refactor-tick
+            review: none
+            autorun: true
+            standing:
+              trace: trail-complexity
+              # One dispatch per tick plus room for a retried tick; the spawned bloom has
+              # its own budget and never spends this ration.
+              stipend: 3
+            title: "Refactor tick: {{.Title}}"
+            body: |
+              {{.Body}}
+
+              Select one target and dispatch one bloom. Never edit code on this trail.
+        spec-plan: |
+            # Plan a spec: launch Drone in breakdown intent as an AFK task.
+            #
+            # The Drone publishes exactly one task.plan and stops. It does not add a
+            # review/merge task (the colony closing policy and the runtime-ensured merge
+            # gate own trail review) and it does not start implementation (no task.ready).
+            # A Beekeeper or a follow-up cue kicks the first unblocked slice when ready.
+            description: Break a spec into ledger tasks via Drone (plan only, no implementation)
+            emit: task
+            bee: drone
+            intent: breakdown
+            review: none
+            autorun: true
+            title: "Break down {{.Title}}"
+            body: |
+              {{.Body}}
+
+              Planning only: publish the task breakdown for this spec. Do not start
+              implementation and do not add a review/merge task.
+    skills:
+        paseka-event-emit:
+            SKILL.md: |
+                ---
+                name: paseka-event-emit
+                description: Publish one Paseka bus event and prove it landed. Use when a bee's prompt names a SIGNAL, INSIGHT, or VERIFICATION to publish — address the envelope from the run, pick live or deferred delivery by what the event is, and run the command that shows the record accepted it.
+                metadata:
+                    approved_at: "2026-11-15T07:38:06Z"
+                    procedure_hash: cb2b9430792ac306bba742fcd06bc88882d78abb35c81379f5da2711ccb74c36
+                    role: archivist
+                    source: proposal
+                    trail: trace-01a1da38673703e4
+                ---
+
+                # Publish a Paseka event
+
+                An event is the colony's record; the summary pasted into chat is not. Publish
+                one event per decision, prove it landed, then write the summary.
+
+                The procedure travels: it names no role and no documentation path, so the same
+                file serves a bee in any colony. What differs between colonies is which kinds a
+                bee publishes, and that comes from the bee's prompt, not from here.
+
+                ## Which kind, and who decides
+
+                The bee's prompt names the events its run must publish, and — when the role
+                declares one — its completion contract fails the run when a required event is
+                missing. Those two are the authority.
+
+                A role's `publishes` list is **advisory**. It decides what the runtime
+                auto-publishes on the run's behalf (a `MUTATION` proposal, a synthesized
+                `run.summary`) and which undeclared domain kind raises a warning. It does not
+                refuse a kind the prompt names, and a role that declares nothing still publishes
+                what its prompt requires. Read it to know what will be published *for* you, never
+                to decide whether you may publish what the prompt named. When the two disagree,
+                the prompt wins, and the disagreement is a note for the Beekeeper — not a reason
+                to drop the event.
+
+                `references/` covers the shared platform kinds a bee usually publishes. Open
+                only the file for the kind you are about to publish:
+
+                | Kind | Reference |
+                | --- | --- |
+                | `context.note`, `run.summary` | `references/insight-run.md` |
+                | `trace.title`, `trace.summary`, `worktree.branch`, `pr.body` | `references/insight-trail.md` |
+                | `task.plan` | `references/task-plan.md` |
+                | `task.ready` | `references/task-ready.md` |
+                | `verification.success`, `verification.failed`, `review.note` | `references/verification.md` |
+                | `task.completed` | `references/task-completed.md` |
+                | `skill.proposed` | `references/skill-proposed.md` |
+
+                Three rules keep the catalog honest:
+
+                - A kind the prompt does not name is another bee's job. Publishing it
+                  re-triggers that bee, and a second gate decision reopens finished work.
+                - A colony-defined kind — accepted as an envelope, absent from the platform
+                  catalog — exists only in the prompt and bee YAML that introduced it. This
+                  skill has nothing to add beyond the envelope and the delivery choice.
+                - Where a colony documents its own kinds, that document wins over these
+                  references. Nothing here depends on it existing.
+
+                `MUTATION` is normally synthesized by the runtime from the working tree after a
+                successful run. Hand-publish it only when the prompt says to.
+
+                ## The three values every emit needs
+
+                An event cannot be addressed without them, and none of them is `$PWD` (in a
+                worktree, `$PWD` is the worktree):
+
+                ```bash
+                ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")  # the colony, worktree or not
+                TRACE=trace-…        # the Flight trail line of your prompt
+                AGENT=…              # your agent run id
+                SKILL_DIR=…          # the directory holding this SKILL.md
+                ```
+
+                `SKILL_DIR` is the path the run's skill advertisement printed for this file,
+                minus `/SKILL.md`, or the `dir:` line that `paseka skills load` printed. Every
+                `references/…` and `scripts/…` path below is relative to it. That advertisement
+                is the route to this procedure; a client's own skill tool is not guaranteed to
+                resolve a colony skill, so read the advertised path when it cannot.
+
+                The same three ids are what the prompt header already prints. Fill `TRACE` and
+                `AGENT` from it before running anything below.
+
+                Only the **script** adapter exports these as `PASEKA_COLONY_ROOT`,
+                `PASEKA_TRACE_ID`, and `PASEKA_AGENT_ID`. An LLM bee reads them from its own run
+                header and passes them explicitly; a copied example's ids publish into a trail
+                that is already over.
+
+                ## 1. Anchor at the colony root
+
+                Pass `--root "$ROOT"` (the script adds `-C`) or `-C "$ROOT"` to every subcommand.
+                A run working in `.paseka/worktrees/<traceId>/` cannot resolve the colony from
+                its cwd — the home config names the primary checkout — and the CLI answers
+                `colony: home config points to "…", but repo is "…"`. Compute the *commit* SHA
+                in the worktree; publish from the colony root.
+
+                ## 2. Validate, then emit
+
+                `validate` writes nothing. Run it before `emit`: a bad field then costs one
+                round trip instead of a half-published event.
+
+                ```bash
+                paseka -C "$ROOT" event validate --stdin <<EOF
+                {"traceId":"$TRACE","agentId":"$AGENT","type":"INSIGHT","payload":{"kind":"context.note","summary":"…"}}
+                EOF
+                ```
+
+                `event validate --stdin` reads the **whole envelope**. `scripts/emit.sh` reads
+                the **payload only** and validates the envelope it builds. Piping a payload-only
+                object into `validate` fails on the missing envelope fields; that is a
+                copy-paste, not a payload defect — either wrap it in the envelope or let
+                `emit.sh` do both.
+
+                `scripts/emit.sh` does both, builds the envelope, and prints proof:
+
+                ```bash
+                printf '%s' '{"kind":"context.note","summary":"The bundle guard runs from web/package.json build, so every build path inherits it"}' \
+                  | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                      --type INSIGHT --defer
+                ```
+
+                Every envelope carries `traceId`, `agentId`, `type`, and `payload.kind` — nothing
+                else is added by hand.
+
+                ## 3. Live or deferred
+
+                The choice follows what the event *is*, not which bee publishes it. The same
+                kind takes the same mode in every run of a colony.
+
+                | Use `--defer` | Use live |
+                | --- | --- |
+                | A record the trail reads after this run succeeds: `context.note`, `run.summary`, `trace.summary`, `pr.body`, `worktree.branch`, `task.plan`, `task.ready` (when the kick belongs after exit), `skill.proposed`, explicit `artifact.written` | A gate decision, or a fact already true however this run exits: `verification.success`, `verification.failed`, `task.completed`, `review.note` beside a live gate |
+                | The event is a record, not a trigger | The event is a trigger or a commit record, not prose |
+                | Runtime flushes FIFO on successful exit; a failed or cancelled run leaves it queued | Published immediately, even if the run later fails |
+
+                Why the two live exceptions:
+
+                - `task.completed` records a commit that already exists. A run that fails after
+                  the commit must not take the commit record with it, so do not queue it behind
+                  the run's exit.
+                - `verification.*` is the review's outcome: the rework or approval is dispatched
+                  as part of this run, and a decision left queued looks like an unanswered
+                  review.
+
+                The merge copy is the other way round: `trace.summary` and `pr.body` say the
+                trail is ready, so a run that fails after publishing them must not leave that
+                claim behind. Defer them.
+
+                Live-only platform kinds refuse `--defer` with `defer_denied`: `system.kill`,
+                the `energy.*` family, `cue.ingress`, `session.invite`, `beekeeper.ready`, and
+                `task.status`. Do not try to queue them.
+
+                Deferring needs an existing run directory `.paseka/runs/<traceId>/<agentId>/`.
+                A trail-level run with no run directory publishes live.
+
+                ## 4. Prove it landed
+
+                | Delivery | Command | Good result |
+                | --- | --- | --- |
+                | deferred | `paseka -C "$ROOT" event pending --trace "$TRACE" --agent "$AGENT"` | `{"ok":true,…,"count":1,"kinds":["context.note"]}` |
+                | live | `jq -r 'select(.payload.kind=="context.note")|.createdAt' "$ROOT/.paseka/runs/$TRACE/$AGENT/events.ndjson" \| tail -1` | a timestamp, not empty |
+                | live, bus up | `paseka -C "$ROOT" verify "$TRACE"` | the event in both record and stream |
+
+                A deferred emit's `ok:true` proves the event is **queued**, not delivered. The
+                flush is proven after the run exits, by the kind appearing in the trail record:
+
+                ```bash
+                jq -r 'select(.payload.kind=="context.note")|.createdAt' \
+                  "$ROOT/.paseka/runs/$TRACE/trail-events.ndjson" | tail -1
+                ```
+
+                Say "queued for flush" — never "broadcast" — until that line shows a timestamp.
+
+                `ok:true` without `subject` means the event was recorded locally and never
+                broadcast: the colony is still correct and the bus was down. Say that; never
+                claim delivery the result does not show.
+
+                ## 5. `ok:false` is a fix, not a retry loop
+
+                Read `error` and `details[].path`, correct that field, publish once more.
+                `references/troubleshooting.md` maps every code on this path to its cause.
+
+                ## 6. Boundaries
+
+                - Do not write event JSON to a file; pipe it to the CLI.
+                - Do not print raw event JSON in the final answer — the summary is prose.
+                - Do not invent a kind to reach a workaround. A missing capability is a task,
+                  not a payload.
+            references/insight-run.md: |
+                # Run memory — `context.note`, `run.summary`
+
+                These two record what this run and its task did; later bees on the same trail read
+                them as prompt memory. The trail as a whole is elsewhere: `trace.title`,
+                `trace.summary`, `worktree.branch`, and `pr.body` are in `insight-trail.md`, and a
+                `review.note` sits beside the gate decision in `verification.md`.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                | Kind | Records | Later prompts |
+                | --- | --- | --- |
+                | `context.note` | A fact the next bee must know | yes |
+                | `run.summary` | What this run did | yes |
+
+                Both are records, so both defer (`SKILL.md` § *Live or deferred*). Prompt memory
+                is task-scoped: a note carrying `taskId` reaches that task only, so leave it out
+                when a later round on the trail must read it.
+
+                `human.feedback` is the Beekeeper's, published from the CLI or the Console. A bee
+                never publishes it.
+
+                ## `context.note` — one fact the next bee needs
+
+                A decision, a gotcha, a path. Defer it: it is a record, and nothing reacts to it
+                mid-run. Publish live only when another bee must read the fact before this run
+                ends.
+
+                ```bash
+                printf '%s' '{"kind":"context.note","summary":"The AFK gate runs the trusted colony copy of checks.sh, so a worktree-local guard line is absent from its log"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                ## `run.summary` — what this run did
+
+                The runtime synthesizes one for a successful run when the bee policy allows and
+                the run published none. Publish explicitly, deferred, only when the automatic
+                text would lose the thing that must be remembered; do not publish a duplicate.
+
+                ```bash
+                printf '%s' '{"kind":"run.summary","summary":"Deleted the legacy console and its contract tests","taskId":"004-delete-legacy-console"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                ## Proof
+
+                The deferred emit is queued, and the flush is visible in the trail record after
+                the run exits:
+
+                ```bash
+                paseka -C "$ROOT" event pending --trace "$TRACE" --agent "$AGENT"
+                # {"ok":true,"traceId":"trace-…","agentId":"…","count":1,"kinds":["context.note"]}
+
+                jq -r 'select(.payload.kind=="run.summary")|.createdAt' \
+                  "$ROOT/.paseka/runs/$TRACE/trail-events.ndjson" | tail -1
+                ```
+
+                Say "queued for flush" — never "broadcast" — until the trail record shows it.
+            references/insight-trail.md: |
+                # Trail metadata — `trace.title`, `trace.summary`, `worktree.branch`, `pr.body`
+
+                These describe the whole flight trail, not one run: the Console reads the title
+                and the summary, the merge reads the summary, and the pull request reads
+                `pr.body`. Last write wins, none of them enters prompt memory, and a later round
+                replaces what an earlier one wrote.
+
+                Run memory is in `insight-run.md`; the gate's output is in `verification.md`.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                | Kind | Read by | Bound |
+                | --- | --- | --- |
+                | `trace.title` | Console trail name, `{{.TraceTitle}}` | last write wins |
+                | `trace.summary` | Console subtitle, default merge commit body | 800 characters |
+                | `worktree.branch` | worktree ensure, rename, merge, pull-request head | last write wins |
+                | `pr.body` | the pull-request description | 8000 characters |
+
+                Defer all four. Each claims something about a trail that has not shipped yet, and
+                a run that fails after publishing one must not leave the claim behind.
+
+                ## `trace.title` and `trace.summary` — trail identity and prose
+
+                `trace.title` names the trail. `trace.summary` is one to three sentences of plain
+                prose: the Console shows it as the trail subtitle, and the merge uses it as the
+                commit body when no other text is given. No conventional commit prefixes in
+                either.
+
+                ```bash
+                printf '%s' '{"kind":"trace.title","title":"Live bees in the console header"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+
+                printf '%s' '{"kind":"trace.summary","summary":"Added live bee activity to the console header and covered the empty state."}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                Do not confuse the three texts:
+
+                - `task.completed.summary` — the completion note on the ledger
+                - the merge commit *subject* — a separate argument of the merge command
+                - `trace.summary` — the trail description and default merge *body*
+
+                ## `worktree.branch` — the branch isolated work is done on
+
+                Last write wins. The worktree path stays `.paseka/worktrees/<traceId>/`; only the
+                branch is chosen. A conventional kebab slug from the trail title is the usual
+                choice (`feature/<slug>`, `fix/<slug>`).
+
+                ```bash
+                printf '%s' '{"kind":"worktree.branch","branch":"feature/live-bees-header"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                ## `pr.body` — pull-request description
+
+                Markdown, at most 8000 characters after trim, last write wins. When none is
+                published the pull request falls back to `trace.summary`.
+
+                ```bash
+                body=$(cat <<'MD'
+                ## Why
+
+                Ships the isolated trail as a reviewable pull request.
+
+                ## What changed
+
+                - Mounted the console at the repository root.
+                MD
+                )
+                printf '%s' "$(jq -cn --arg b "$body" '{kind:"pr.body",body:$b}')" \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                ## Proof
+
+                The trail record carries the newest value of each kind after the flush:
+
+                ```bash
+                jq -r 'select(.payload.kind=="trace.summary")|.payload.summary' \
+                  "$ROOT/.paseka/runs/$TRACE/trail-events.ndjson" | tail -1
+                ```
+            references/skill-proposed.md: |
+                # `skill.proposed` — a skill discovery
+
+                Five required fields — `name`, `description`, `reason`, `bundle`,
+                `procedureHash` — and one missing field is refused at emit. `bundle` is relative
+                to the trail comb (`skill-proposals/<name>`), never absolute and never a store
+                path: the runtime is the store's only writer, and only after a Beekeeper decides.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                Write the bundle first, then hash its body and supporting files with the
+                frontmatter excluded. The hash is the proposal's identity; provenance written
+                later must not change it.
+
+                ```bash
+                NAME=paseka-event-emit
+                bundle="$ROOT/.paseka/runs/$TRACE/artifacts/skill-proposals/$NAME"
+
+                HASH=$(
+                  cd "$bundle" || exit 1
+                  awk 'BEGIN{fm=0} /^---[[:space:]]*$/ && fm<2 {fm++; next} fm>=2 {print}' SKILL.md
+                  find . -type f ! -path ./SKILL.md -print | LC_ALL=C sort | while IFS= read -r p; do
+                    printf '%s\n' "${p#./}"
+                    cat "$p"
+                  done
+                ) | sha256sum | cut -d' ' -f1
+                ```
+
+                Then publish, deferred — a proposal is a record for the Beekeeper, and nothing
+                needs to react to it mid-run:
+
+                ```bash
+                printf '%s' "$(jq -cn --arg h "$HASH" --arg n "$NAME" \
+                  '{kind:"skill.proposed",name:$n,
+                    description:"…",
+                    reason:"runs A and B both … (cite run ids, task ids, files, events inline)",
+                    bundle:("skill-proposals/" + $n),
+                    procedureHash:$h}')" \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                Leave `taskId` out: a proposal belongs to the trail, not to one task.
+
+                Good result — pending, and the bundle validates:
+
+                ```bash
+                paseka -C "$ROOT" skills proposals "$TRACE/$NAME"
+                ```
+
+                ```text
+                TRAIL                    SKILL              PROPOSED    STATE    BUNDLE
+                trace-01a1d62ac0c152e7   paseka-event-emit  2026-11-14  pending  valid
+                ```
+
+                `STATE pending` plus `BUNDLE valid` is the whole success condition. `missing`
+                means the comb path and the directory name disagree; `invalid: …` names the
+                `SKILL.md` rule the bundle broke.
+            references/task-completed.md: |
+                # `task.completed` — committed work
+
+                The kind records that the task's change is committed, and it carries the commit
+                SHA so the ledger can show it. `payload.status` is required even though the
+                platform catalog lists only `taskId`: validation refuses the payload without it
+                (`payload.status: required`).
+
+                Publishing `verification.success` or `verification.failed` here is wrong: those
+                are review decisions and re-trigger the review. One gate owns each kind.
+
+                Publish it **live**. The commit already exists in the worktree, so the record
+                must not depend on this run's exit status: a run that commits and then fails
+                still leaves a commit, and a deferred event would be left queued with it. Do not
+                wrap it in `--defer`.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*. Take the SHA from the worktree that holds the commit;
+                publish from the colony root.
+
+                ```bash
+                TASK=007-build-output-root-guard
+                SHA=$(git -C "${PASEKA_WORKSPACE:-$ROOT/.paseka/worktrees/$TRACE}" rev-parse HEAD)
+
+                printf '%s' "$(jq -cn --arg t "$TASK" --arg c "$SHA" \
+                  '{kind:"task.completed",taskId:$t,status:"completed",commit:$c,
+                    summary:"Guarded the console bundle against a /next base path"}')" \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type VERIFICATION
+                ```
+
+                Good result — the emit names the kind and the ledger projects the SHA:
+
+                ```json
+                {"ok":true,"traceId":"trace-…","type":"VERIFICATION","kind":"task.completed","subject":"paseka.events.VERIFICATION.task.completed","eventLogPath":"…/events.ndjson"}
+                ```
+
+                Proof:
+
+                ```bash
+                jq -r 'select(.payload.kind=="task.completed")|.payload.commit' \
+                  "$ROOT/.paseka/runs/$TRACE/$AGENT/events.ndjson" | tail -1
+                grep -m1 '^commit:' "$ROOT/.paseka/runs/$TRACE/tasks/$TASK/task.md"
+                ```
+
+                Both print the same SHA. An empty `commit` in `task.md` while the run published
+                one means the reactor is down — the event is recorded, not lost.
+            references/task-plan.md: |
+                # `task.plan` — the breakdown
+
+                One event carries the whole plan; the ledger creates the tasks. `tasks[]` must be
+                non-empty and every task needs `taskId` and `title`. `bee`, `intent`, `phase`,
+                `body`, and `dependsOn` are optional; `dependsOn` names sibling task ids and is
+                what keeps a final gate closed until its work lands.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                ```bash
+                PLAN=$(jq -cn '{kind:"task.plan",tasks:[
+                  {taskId:"001-mount-console-at-root",title:"Mount the console at /",bee:"builder"},
+                  {taskId:"002-rename-console-embed-tree",title:"Drop the next segment from the build and embed",bee:"builder",dependsOn:["001-mount-console-at-root"]}]}')
+
+                printf '%s' "$PLAN" \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT --defer
+                ```
+
+                Good result — deferred, and the queue names the kind:
+
+                ```json
+                {"ok":true,"deferred":true,"traceId":"trace-…","type":"INSIGHT","kind":"task.plan"}
+                {"ok":true,"traceId":"trace-…","agentId":"…","count":1,"kinds":["task.plan"]}
+                ```
+
+                Proof of the board, after the runtime flushes:
+
+                ```bash
+                ls "$ROOT/.paseka/runs/$TRACE/tasks"
+                ```
+
+                A plan is not a dispatch: it records the slices. `task.ready` is what starts one
+                (see `task-ready.md`).
+
+                `phase` defaults to `work` and that is the only value a bee can set directly: the
+                reducer owns `closing`, and a plan carrying `review: final` is recorded as
+                `merge` regardless of publisher. A plan that claims `phase: merge` without it is
+                coerced to `work`.
+            references/task-ready.md: |
+                # `task.ready` — start one task now
+
+                `SIGNAL/task.ready` is the kick, not the plan. The payload needs `kind` and
+                `taskId` only: the ledger already has the title and body from `task.plan`, so a
+                copy of them is noise.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                ```bash
+                printf '%s' '{"kind":"task.ready","taskId":"001-mount-console-at-root"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type SIGNAL --defer
+                ```
+
+                Defer only when the kick belongs after this run exits — the usual case, published
+                immediately after the `task.plan` that created the task, so both flush FIFO.
+                Publish live when work must start while this run is still going.
+
+                Emit one per task and only for a slice that can start now (`dependsOn` empty).
+                The ledger promotes the next eligible task on every completion, so kicking later
+                slices by hand starts work before its dependencies land.
+
+                Proof after the flush:
+
+                ```bash
+                jq -r 'select(.payload.kind=="task.ready")|.payload.taskId' \
+                  "$ROOT/.paseka/runs/$TRACE/trail-events.ndjson"
+                ```
+            references/troubleshooting.md: |
+                # Emit failures
+
+                | `error` | Cause | Fix |
+                | --- | --- | --- |
+                | `schema_validation_failed` + `details[].path` | A field is missing or outside its vocabulary | Fix that exact path: `task.completed` needs `status`; `review.note.severity` is a closed set; `skill.proposed` needs all five fields |
+                | `schema_validation_failed` naming `traceId`, `agentId`, or `type` | A payload-only object was piped into `event validate`, which reads the whole envelope | Either wrap it in the envelope or pipe the payload to `scripts/emit.sh`, which builds and validates one |
+                | `invalid_json` | stdin was not exactly one JSON object | Pipe one object, no trailing prose, no comments |
+                | `defer_denied` | The kind is live-only | Drop `--defer` |
+                | `run_required` | Deferred emit with no resolvable colony root | Pass `-C "$PASEKA_COLONY_ROOT"` |
+                | `defer_failed` | No run directory for that trace and agent | Use the current run's ids; a trail-level run publishes live |
+                | `audit_log_failed` | Emit from outside the run that owns the event | Emit from that run's directory |
+                | `colony: home config points to "…", but repo is "…"` | cwd is a worktree | Pass `-C "$PASEKA_COLONY_ROOT"` |
+                | `ok:true` with no `subject` | Bus is down; the event was recorded locally | Say "recorded, not broadcast"; `paseka verify <traceId>` once the bus is back |
+                | nothing printed, exit 2 | `emit.sh` was given no trace, agent, or payload kind | Run it with `--trace`, `--agent`, and a payload carrying `kind` |
+
+                Rules that prevent most of these:
+
+                - One object per invocation, envelope ids from this run's environment.
+                - `validate` first — it is the only side-effect-free check.
+                - Retry once after a fix. A second failure goes into the run summary as a stated
+                  gap; it is not a loop, and a hand-written event file is never the workaround.
+            references/verification.md: |
+                # The review's output — `verification.success`, `verification.failed`, `review.note`
+
+                One decision per reviewed task, carrying `taskId`. On success the task leaves
+                `waiting_review`; on failure it returns to `ready` for rework. This is what
+                routes work, so the kind is the decision, not the prose around it.
+
+                `ROOT`, `TRACE`, `AGENT`, and `SKILL_DIR` are defined in `SKILL.md` § *The three
+                values every emit needs*.
+
+                ```bash
+                printf '%s' '{"kind":"verification.success","taskId":"007-build-output-root-guard","summary":"Requirement match 100%, scope clean, gate passed in 146s"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type VERIFICATION
+                ```
+
+                On rejection, name the reason and — when a mechanical gate failed — the
+                colony-root-relative log path:
+
+                ```bash
+                printf '%s' '{"kind":"verification.failed","taskId":"007-build-output-root-guard","summary":"the guard rejects the real bundle","reason":"checks_failed","details":".paseka/runs/trace-…/01a1d6762a9b5f46/checks.log"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type VERIFICATION
+                ```
+
+                Publish live: the rework or approval must be dispatched as part of this run's
+                outcome, and a deferred decision that never flushes looks like an unanswered
+                review.
+
+                Good result — exactly one decision row per task, never a success and a failure
+                for the same review:
+
+                ```bash
+                jq -r 'select(.payload.kind|test("^verification\\."))|[.payload.kind,(.payload.taskId//"-")]|@tsv' \
+                  "$ROOT/.paseka/runs/$TRACE"/*/events.ndjson | sort | uniq -c
+                ```
+
+                ```text
+                      1	verification.success	007-build-output-root-guard
+                ```
+
+                ## `review.note` — the observation beside the decision
+
+                A review note is not a decision: publish it in addition to the `VERIFICATION`,
+                never instead of one. Publish it live in the same run, so the note and the
+                decision it qualifies land together.
+
+                `severity` is optional and closed: `info`, `low`, `medium`, `high`, `critical`.
+                It is trimmed and lowercased, so `" Medium "` is stored as `medium`. A value
+                outside the set fails emit with `payload.severity: must be one of …`.
+
+                ```bash
+                printf '%s' '{"kind":"review.note","taskId":"001-mount-console-at-root","severity":"info","summary":"fallback.html still says Queen Console Next; a later slice owns that copy change"}' \
+                | sh "$SKILL_DIR/scripts/emit.sh" --root "$ROOT" --trace "$TRACE" --agent "$AGENT" \
+                    --type INSIGHT
+                ```
+
+                `task.completed` is the other gate's kind — see `task-completed.md`. Run memory
+                and trail metadata are in `insight-run.md` and `insight-trail.md`.
+            scripts/emit.sh: |
+                #!/bin/sh
+                # emit.sh — publish one Paseka event and prove it landed.
+                #
+                #   printf '%s' '{"kind":"context.note","summary":"…"}' \
+                #     | sh emit.sh --type INSIGHT --defer
+                #   sh emit.sh --type VERIFICATION --payload '{"kind":"task.completed",…}'
+                #
+                # --trace, --agent, and --root carry the run header values: the Flight trail, the
+                # agent run id, and the Colony line. They fall back to PASEKA_TRACE_ID,
+                # PASEKA_AGENT_ID, and PASEKA_COLONY_ROOT, which only the script adapter exports.
+                # --validate-only checks the envelope and publishes nothing.
+                set -eu
+
+                usage() {
+                  cat <<'USAGE'
+                usage: emit.sh --type TYPE [--payload JSON] [--defer] [--validate-only]
+                               [--trace ID] [--agent ID] [--root COLONY_ROOT]
+
+                  TYPE           SIGNAL | INSIGHT | MUTATION | VERIFICATION
+                  --payload      payload object; read from stdin when omitted
+                  --defer        queue for flush on successful run exit (live by default)
+                  --validate-only  validate and stop; nothing is published or queued
+                USAGE
+                }
+
+                BIN=${PASEKA_BIN:-paseka}
+                TYPE=
+                PAYLOAD=
+                TRACE=${PASEKA_TRACE_ID:-}
+                AGENT=${PASEKA_AGENT_ID:-}
+                ROOT=${PASEKA_COLONY_ROOT:-}
+                DEFER=0
+                VALIDATE_ONLY=0
+
+                while [ $# -gt 0 ]; do
+                  case "$1" in
+                    --type) TYPE=${2:-}; shift 2 ;;
+                    --payload) PAYLOAD=${2:-}; shift 2 ;;
+                    --trace) TRACE=${2:-}; shift 2 ;;
+                    --agent) AGENT=${2:-}; shift 2 ;;
+                    --root) ROOT=${2:-}; shift 2 ;;
+                    --defer) DEFER=1; shift ;;
+                    --validate-only) VALIDATE_ONLY=1; shift ;;
+                    -h|--help) usage; exit 0 ;;
+                    *) echo "emit.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+                  esac
+                done
+
+                case "$TYPE" in
+                  SIGNAL|INSIGHT|MUTATION|VERIFICATION) ;;
+                  *) echo "emit.sh: --type must be SIGNAL, INSIGHT, MUTATION, or VERIFICATION" >&2; exit 2 ;;
+                esac
+
+                command -v "$BIN" >/dev/null 2>&1 || { echo "emit.sh: $BIN not found; set PASEKA_BIN" >&2; exit 2; }
+                command -v jq >/dev/null 2>&1 || { echo "emit.sh: jq is required" >&2; exit 2; }
+
+                if [ -z "$PAYLOAD" ]; then
+                  PAYLOAD=$(cat)
+                fi
+                [ -n "$PAYLOAD" ] || { echo "emit.sh: no payload (--payload or stdin)" >&2; exit 2; }
+
+                KIND=$(printf '%s' "$PAYLOAD" | jq -r '.kind // empty' 2>/dev/null || true)
+                [ -n "$KIND" ] || { echo "emit.sh: payload.kind is required" >&2; exit 2; }
+
+                [ -n "$TRACE" ] || { echo "emit.sh: no trace id (--trace or PASEKA_TRACE_ID)" >&2; exit 2; }
+                [ -n "$AGENT" ] || { echo "emit.sh: no agent id (--agent or PASEKA_AGENT_ID)" >&2; exit 2; }
+
+                paseka_cli() {
+                  if [ -n "$ROOT" ]; then
+                    "$BIN" -C "$ROOT" "$@"
+                  else
+                    "$BIN" "$@"
+                  fi
+                }
+
+                ENVELOPE=$(jq -cn --arg t "$TRACE" --arg a "$AGENT" --arg ty "$TYPE" --argjson p "$PAYLOAD" \
+                  '{traceId:$t,agentId:$a,type:$ty,payload:$p}') || {
+                  echo "emit.sh: payload is not valid JSON" >&2
+                  exit 2
+                }
+
+                # Validate first: no side effects, and the failure names the field to fix.
+                if ! printf '%s' "$ENVELOPE" | paseka_cli event validate --stdin; then
+                  echo "emit.sh: validation failed — fix details[].path above; nothing was published" >&2
+                  exit 1
+                fi
+                if [ "$VALIDATE_ONLY" -eq 1 ]; then
+                  exit 0
+                fi
+
+                if [ "$DEFER" -eq 1 ]; then
+                  if ! printf '%s' "$ENVELOPE" | paseka_cli event emit --defer --stdin; then
+                    echo "emit.sh: deferred emit failed — see references/troubleshooting.md" >&2
+                    exit 1
+                  fi
+                else
+                  if ! printf '%s' "$ENVELOPE" | paseka_cli event emit --stdin; then
+                    echo "emit.sh: live emit failed — see references/troubleshooting.md" >&2
+                    exit 1
+                  fi
+                fi
+
+                printf '%s\n' "--- proof"
+                if [ "$DEFER" -eq 1 ]; then
+                  paseka_cli event pending --trace "$TRACE" --agent "$AGENT"
+                  exit 0
+                fi
+
+                if [ -n "$ROOT" ]; then
+                  base=$ROOT
+                else
+                  base=$(pwd)
+                fi
+                LOG="$base/.paseka/runs/$TRACE/$AGENT/events.ndjson"
+                if [ -f "$LOG" ]; then
+                  printf 'recorded %s at %s\n' "$KIND" \
+                    "$(jq -r --arg k "$KIND" 'select(.payload.kind==$k)|.createdAt' "$LOG" | tail -1)"
+                else
+                  printf 'no run log at %s\n' "$LOG"
+                  printf 'the event is in the trail record: %s/.paseka/runs/%s/trail-events.ndjson\n' "$base" "$TRACE"
+                fi

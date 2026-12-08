@@ -36,6 +36,7 @@
 | [Use cases: the reference colony](guide/use-cases.md) (EN) | Четыре сквозных сценария из колонии этого же репозитория: hotfix-цикл, полная фича (grilling, breakdown, closing), Standing Trail рефакторинга и предложение skills |
 | [Telegram gateway](guide/telegram-gateway.md) | Настройка и запуск `paseka gate telegram` |
 | [Nuc packs](guide/nuc.md) | Переносимые пакеты bees + prompts |
+| [Marketplace](guide/marketplace.md) | Импортируемые пакеты практик из reference-колонии: каталог, порядок адаптации, импорт по URL |
 | [Homelab deployment](guide/homelab-deployment.md) | Сервер/apiary в контейнере, Queen Console, внешний NATS |
 | [Pull-request delivery](guide/pull-request-delivery.md) | Изолированные trails как PR на origin (`defaults.delivery`, forge-скрипт, reconcile) |
 

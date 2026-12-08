@@ -128,7 +128,7 @@ The order is 043a → 043b → 041 → 042 → 034 → the pack. The observabili
 - **Whether the methodology ships.** The split above says where it would live, not that it will be built. A colony may well be better off with the observability spec and nothing else.
 - **The quality criterion.** "Better" is the methodology's, and the criteria differ by domain. The platform offers metrics; it does not rank them.
 - **How many runs an experiment needs.** Noise discipline is a methodology decision informed by how noisy the local models are.
-- **A marketplace.** A registry of Nuc packs, how a pack is signed, and how a pack is pinned are a separate spec. Nothing here assumes one exists.
+- **A marketplace.** A registry of Nuc packs, how a pack is signed, and how a pack is pinned are a separate spec. Nothing here assumes one exists. A catalog-less v1 shipped as the [Marketplace](../guide/marketplace.md) — generated packs plus an adoption procedure, no signing or pinning; those remain open.
 - **Automatic promotion.** The platform does not approve a change by itself, and does not disable a procedure by itself. Both stay human acts, as [spec 041](../specs/041-skills-layer.md) already decides.
 
 ## Where to go next

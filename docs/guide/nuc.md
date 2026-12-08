@@ -4,7 +4,7 @@ A **Nuc** is a single-file portable pack of shareable colony config: bee role YA
 
 Implementation: [`internal/nuc`](../../internal/nuc/).
 
-Related: [bee config](bee-config.md), [prompt templates](prompt-templates.md), [Forage Cues](cues.md), [CLI](cli.md).
+Related: [bee config](bee-config.md), [prompt templates](prompt-templates.md), [Forage Cues](cues.md), [CLI](cli.md), [Marketplace](marketplace.md).
 
 ---
 
@@ -186,3 +186,13 @@ git diff .paseka/
 ```
 
 Use `--force` when you intentionally replace local copies. Use git when you need a manual merge.
+
+---
+
+## 6. Marketplace
+
+The [Marketplace](marketplace.md) is this repository's published set of practice packs: the
+reference colony's Archivist, the self-improving loop's retrospective skill, and the Trail Guard,
+each importable by URL from the documentation site. It also documents the adoption procedure for
+a Hivewright Bee and how the packs are kept fresh. Nothing there is platform code — a marketplace
+entry is a Nuc file plus a catalog page.

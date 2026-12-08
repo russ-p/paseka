@@ -33,5 +33,6 @@ Colony work lives in a git repo under `.paseka/`. Machine secrets stay in `~/.co
 - [Interactive sessions](https://russ-p.github.io/paseka/guide/interactive-sessions/): HITL `bee chat`, SessionAdapter, Ghostty attach
 - [Telegram gateway](https://russ-p.github.io/paseka/guide/telegram-gateway/): setup and run `paseka gate telegram`
 - [Nuc packs](https://russ-p.github.io/paseka/guide/nuc/): export/import bees and prompts
+- [Marketplace](https://russ-p.github.io/paseka/guide/marketplace/): importable practice packs from the reference colony — catalog, adaptation steps for the Hivewright, import by URL
 - [Homelab deployment](https://russ-p.github.io/paseka/guide/homelab-deployment/): server/apiary container, Queen Console, PASEKA_NATS_URL
 - [Pull-request delivery](https://russ-p.github.io/paseka/guide/pull-request-delivery/): isolated trails as origin PRs; bees emit `pr.body`; forge is an external script

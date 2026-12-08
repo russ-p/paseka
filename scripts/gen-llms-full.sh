@@ -17,6 +17,7 @@ files=(
   guide/colony-layout.md
   architecture/overview.md
   guide/pull-request-delivery.md
+  guide/marketplace.md
 )
 
 {
