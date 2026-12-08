@@ -170,23 +170,7 @@ func SummarizeConditionDecisions(decisions []ConditionDecision) ConditionEvaluat
 	summary.MinDurationMs = decisions[0].DurationMs
 	summary.MaxDurationMs = decisions[0].DurationMs
 	for _, decision := range decisions {
-		switch decision.Verdict {
-		case "run":
-			summary.Run++
-		case "skip":
-			summary.Skip++
-		case "error":
-			summary.Error++
-		default:
-			summary.Other++
-		}
-		summary.DurationMs += decision.DurationMs
-		if decision.DurationMs < summary.MinDurationMs {
-			summary.MinDurationMs = decision.DurationMs
-		}
-		if decision.DurationMs > summary.MaxDurationMs {
-			summary.MaxDurationMs = decision.DurationMs
-		}
+		accumulateConditionDecision(&summary, decision)
 	}
 	summary.AverageDurationMs = float64(summary.DurationMs) / float64(summary.Total)
 	switch {
@@ -196,6 +180,28 @@ func SummarizeConditionDecisions(decisions []ConditionDecision) ConditionEvaluat
 		summary.Pattern = ConditionPatternAllError
 	}
 	return summary
+}
+
+// accumulateConditionDecision folds one decision's verdict and duration into
+// the running summary.
+func accumulateConditionDecision(summary *ConditionEvaluationSummary, decision ConditionDecision) {
+	switch decision.Verdict {
+	case "run":
+		summary.Run++
+	case "skip":
+		summary.Skip++
+	case "error":
+		summary.Error++
+	default:
+		summary.Other++
+	}
+	summary.DurationMs += decision.DurationMs
+	if decision.DurationMs < summary.MinDurationMs {
+		summary.MinDurationMs = decision.DurationMs
+	}
+	if decision.DurationMs > summary.MaxDurationMs {
+		summary.MaxDurationMs = decision.DurationMs
+	}
 }
 
 // readConditionIndex reads the compact append-only index leniently. A single
