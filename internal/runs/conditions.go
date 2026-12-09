@@ -137,12 +137,7 @@ func WriteConditionDecision(colonyRoot string, decision ConditionDecision, stdou
 	if err := validateTrailRecordIDs(colonyRoot, decision.TraceID, decision.EvaluationID); err != nil {
 		return "", err
 	}
-	if decision.SchemaVersion == 0 {
-		decision.SchemaVersion = ConditionSchemaVersion
-	}
-	if decision.EvaluatedAt.IsZero() {
-		decision.EvaluatedAt = time.Now().UTC()
-	}
+	decision = withConditionDecisionDefaults(decision)
 	dir := ConditionEvaluationDir(colonyRoot, decision.TraceID, decision.EvaluationID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("runs: mkdir condition decision: %w", err)
@@ -164,6 +159,18 @@ func WriteConditionDecision(colonyRoot string, decision ConditionDecision, stdou
 		return "", err
 	}
 	return dir, nil
+}
+
+// withConditionDecisionDefaults fills the schema version and evaluation time
+// when the caller left them unset.
+func withConditionDecisionDefaults(decision ConditionDecision) ConditionDecision {
+	if decision.SchemaVersion == 0 {
+		decision.SchemaVersion = ConditionSchemaVersion
+	}
+	if decision.EvaluatedAt.IsZero() {
+		decision.EvaluatedAt = time.Now().UTC()
+	}
+	return decision
 }
 
 func appendConditionIndex(colonyRoot string, decision ConditionDecision) error {
