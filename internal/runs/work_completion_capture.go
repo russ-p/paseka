@@ -131,14 +131,10 @@ func captureWorktreeEvidence(colonyRoot, traceID string) WorkCompletionCodeEvide
 	if err != nil || revision == "" {
 		return WorkCompletionCodeEvidence{}
 	}
-	evidence := WorkCompletionCodeEvidence{Revision: revision}
-	if tree, err := gitOutput(worktreePath, "rev-parse", "HEAD^{tree}"); err == nil {
-		evidence.Tree = tree
-	}
-	if defaultBranch, err := gitroot.ResolvedDefaultBranch(colonyRoot); err == nil && defaultBranch != "" {
-		if base, err := gitOutput(worktreePath, "merge-base", "HEAD", defaultBranch); err == nil {
-			evidence.Base = base
-		}
+	evidence := WorkCompletionCodeEvidence{
+		Revision: revision,
+		Tree:     worktreeTree(worktreePath),
+		Base:     worktreeBase(colonyRoot, worktreePath),
 	}
 	if evidence.Base != "" && evidence.Base != evidence.Revision {
 		if patch, err := gitOutput(worktreePath, "diff", "--binary", "--no-color", evidence.Base, evidence.Revision); err == nil {
@@ -146,6 +142,30 @@ func captureWorktreeEvidence(colonyRoot, traceID string) WorkCompletionCodeEvide
 		}
 	}
 	return evidence
+}
+
+// worktreeTree returns the tree object identity of the worktree HEAD, or "" when
+// git cannot report it.
+func worktreeTree(worktreePath string) string {
+	tree, err := gitOutput(worktreePath, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return ""
+	}
+	return tree
+}
+
+// worktreeBase returns the merge-base between the worktree HEAD and the colony
+// default branch, or "" when either endpoint is unavailable.
+func worktreeBase(colonyRoot, worktreePath string) string {
+	defaultBranch, err := gitroot.ResolvedDefaultBranch(colonyRoot)
+	if err != nil || defaultBranch == "" {
+		return ""
+	}
+	base, err := gitOutput(worktreePath, "merge-base", "HEAD", defaultBranch)
+	if err != nil {
+		return ""
+	}
+	return base
 }
 
 // completionResultFromSnapshot builds the immutable result evidence for one
