@@ -221,11 +221,10 @@ func (r *Reactor) directRoutingContext(ev protocol.Event, active *trailExecution
 		if err != nil {
 			return nil, false, err
 		}
-		if !ok || !attempt.Open() {
+		if !ok {
 			return nil, true, nil
 		}
-		routed, err := r.contextForAttempt(active, ev.TraceID, attempt)
-		return routed, false, err
+		return r.openAttemptRoutingContext(active, ev.TraceID, attempt)
 	}
 	taskID := protocol.PayloadTaskID(ev.Payload)
 	if taskID == "" {
@@ -238,14 +237,17 @@ func (r *Reactor) directRoutingContext(ev protocol.Event, active *trailExecution
 	if !ok {
 		return active, false, nil
 	}
+	return r.openAttemptRoutingContext(active, ev.TraceID, attempt)
+}
+
+// openAttemptRoutingContext routes under a persisted attempt, or reports a
+// skip when that attempt has already closed.
+func (r *Reactor) openAttemptRoutingContext(active *trailExecutionContext, traceID string, attempt trailconfig.Attempt) (*trailExecutionContext, bool, error) {
 	if !attempt.Open() {
 		return nil, true, nil
 	}
-	routed, err := r.contextForAttempt(active, ev.TraceID, attempt)
-	if err != nil {
-		return nil, false, err
-	}
-	return routed, false, nil
+	routed, err := r.contextForAttempt(active, traceID, attempt)
+	return routed, false, err
 }
 
 // prepareDirectAttempt resolves and marks one direct dispatch for a bee. The
