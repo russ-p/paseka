@@ -194,17 +194,21 @@ func (r *Reactor) directAdmissionHeld(ev protocol.Event, beeRole, taskID string)
 	if ev.AttemptID != "" {
 		return false, nil
 	}
-	if taskID != "" {
-		if _, ok, err := trailconfig.LatestTaskAttempt(r.colony.ColonyRoot, ev.TraceID, taskID); err != nil {
-			return false, err
-		} else if ok {
-			return false, nil
-		}
-	}
-	if _, ok, err := trailconfig.ChainAttempt(r.colony.ColonyRoot, ev.TraceID, directDispatchKey(ev, beeRole)); err != nil {
+	if ok, err := r.taskAttemptKnown(ev.TraceID, taskID); err != nil || ok {
 		return false, err
-	} else if ok {
-		return false, nil
+	}
+	if _, ok, err := trailconfig.ChainAttempt(r.colony.ColonyRoot, ev.TraceID, directDispatchKey(ev, beeRole)); err != nil || ok {
+		return false, err
 	}
 	return true, nil
+}
+
+// taskAttemptKnown reports whether the task already has an attempt on record,
+// which makes the event existing work rather than a new direct chain.
+func (r *Reactor) taskAttemptKnown(traceID, taskID string) (bool, error) {
+	if taskID == "" {
+		return false, nil
+	}
+	_, ok, err := trailconfig.LatestTaskAttempt(r.colony.ColonyRoot, traceID, taskID)
+	return ok, err
 }
