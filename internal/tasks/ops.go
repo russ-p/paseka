@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -325,6 +326,69 @@ func Retry(ctx context.Context, session *LedgerSession, traceID, taskID, agentID
 	}
 
 	ev, err := ReadyEvent(traceID, agentID, task, manifest.Defaults)
+	if err != nil {
+		return taskledger.TaskSnapshot{}, err
+	}
+	if err := session.Publisher.PublishEvent(ctx, ev); err != nil {
+		return taskledger.TaskSnapshot{}, err
+	}
+	return task, nil
+}
+
+// CanCloseTask reports whether a task may be retired from the UI.
+func CanCloseTask(snap taskledger.TraceSnapshot, taskID string) bool {
+	_, err := taskledger.CanClose(snap, taskID)
+	return err == nil
+}
+
+// Close retires one planned or ready task by publishing task.status with
+// cancelled or skipped. It writes no other task and drops no dependency edge:
+// a sibling that depended on the retired task keeps its edge, so doctor still
+// names the trail and task repair stays the explicit remedy.
+func Close(ctx context.Context, session *LedgerSession, traceID, taskID string, status protocol.TaskStatus, reason, agentID string) (taskledger.TaskSnapshot, error) {
+	if traceID == "" {
+		return taskledger.TaskSnapshot{}, fmt.Errorf("trace id is required")
+	}
+	if taskID == "" {
+		return taskledger.TaskSnapshot{}, fmt.Errorf("task id is required")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return taskledger.TaskSnapshot{}, fmt.Errorf("task reason is required")
+	}
+	switch status {
+	case protocol.TaskStatusCancelled, protocol.TaskStatusSkipped:
+	default:
+		return taskledger.TaskSnapshot{}, fmt.Errorf("task close status %q is not cancelled or skipped", status)
+	}
+	if session == nil {
+		return taskledger.TaskSnapshot{}, fmt.Errorf("nats url not configured (task cancel and skip require JetStream KV)")
+	}
+
+	snap, _, err := LoadTrace(session.Colony, session.Ledger, traceID)
+	if err != nil {
+		return taskledger.TaskSnapshot{}, err
+	}
+	task, err := taskledger.CanClose(snap, taskID)
+	if err != nil {
+		if errors.Is(err, taskledger.ErrTaskNotFound) {
+			return taskledger.TaskSnapshot{}, fmt.Errorf("task %q not found in trace %s", taskID, traceID)
+		}
+		return taskledger.TaskSnapshot{}, err
+	}
+	if session.Publisher == nil {
+		return taskledger.TaskSnapshot{}, fmt.Errorf("nats url not configured (task cancel and skip require JetStream KV)")
+	}
+	if agentID == "" {
+		agentID = "cli"
+	}
+
+	ev, err := protocol.NewEvent(traceID, agentID, 0, protocol.EventSignal, protocol.TaskStatusPayload{
+		Kind:    protocol.TaskEventStatus,
+		TaskID:  task.TaskID,
+		Status:  status,
+		Summary: reason,
+	})
 	if err != nil {
 		return taskledger.TaskSnapshot{}, err
 	}

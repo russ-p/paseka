@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { base } from '$app/paths';
-	import { ChevronRight, Play, RotateCcw } from 'lucide-svelte';
+	import { ChevronRight, Play, RotateCcw, Ban, SkipForward } from 'lucide-svelte';
 	import MetaList from '$lib/components/MetaList.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import { retryTask, startTask } from '$lib/api/client';
+	import { cancelTask, retryTask, skipTask, startTask } from '$lib/api/client';
 	import {
 		formatTimestamp,
 		runStateLabel,
@@ -39,6 +39,9 @@
 	} = $props();
 
 	let acting = $state<'start' | 'retry' | null>(null);
+	let retiring = $state<'cancel' | 'skip' | null>(null);
+	let openClose = $state<'cancel' | 'skip' | null>(null);
+	let closeReason = $state('');
 	let actionError = $state('');
 
 	$effect(() => {
@@ -96,6 +99,13 @@
 	const canStart = $derived(row?.canStart ?? task?.canStart ?? false);
 	const canRetry = $derived(row?.canRetry ?? task?.canRetry ?? false);
 	/**
+	 * Only planned and ready work can be retired. The two flags come from the same
+	 * ledger guard the CLI uses, so a running task never offers a cancel that the
+	 * server would refuse (in-flight work is `paseka kill`).
+	 */
+	const canCancel = $derived(row?.canCancel ?? task?.canCancel ?? false);
+	const canSkip = $derived(row?.canSkip ?? task?.canSkip ?? false);
+	/**
 	 * Both flags, not either. `ReviewActions` always renders approve and reject
 	 * together, so offering it on a task the server lets you approve but not reject
 	 * would put a button on screen that the server refuses — and the legacy required
@@ -149,10 +159,44 @@
 				result.message ?? (action === 'start' ? 'Published task.ready' : 'Published task.ready to retry')
 			);
 			await store.refresh();
+			await store.select(task.traceId, task.taskId);
 		} catch (cause) {
 			actionError = cause instanceof Error ? cause.message : String(cause);
 		} finally {
 			acting = null;
+		}
+	}
+
+	/**
+	 * Retiring is terminal, so the verb opens a one-question confirmation rather
+	 * than firing on the first click. The reason is optional for the Console (the
+	 * server records its own default), and the form stays open on failure with
+	 * what the operator wrote.
+	 */
+	async function retire(action: 'cancel' | 'skip'): Promise<void> {
+		if (!task || retiring !== null) return;
+		retiring = action;
+		actionError = '';
+		try {
+			const reason = closeReason.trim();
+			const close = reason === '' ? {} : { reason };
+			const result =
+				action === 'cancel'
+					? await cancelTask(task.traceId, task.taskId, close)
+					: await skipTask(task.traceId, task.taskId, close);
+			toasts.push(
+				'success',
+				result.message ??
+					`Published task.status ${action === 'cancel' ? 'cancelled' : 'skipped'}`
+			);
+			openClose = null;
+			closeReason = '';
+			await store.refresh();
+			await store.select(task.traceId, task.taskId);
+		} catch (cause) {
+			actionError = cause instanceof Error ? cause.message : String(cause);
+		} finally {
+			retiring = null;
 		}
 	}
 
@@ -254,6 +298,80 @@
 					Publishes <code class="font-mono">task.ready</code> so a dispatcher picks the task up.
 				</span>
 			</div>
+		{/if}
+
+		<!-- A planned or ready task is the one an operator can still retire without
+		     killing the trail. Running work keeps `paseka kill`; a task waiting on
+		     human review keeps its review actions. -->
+		{#if canCancel || canSkip}
+			<div class="flex flex-wrap items-center gap-2">
+				{#if canCancel}
+					<button
+						id="task-cancel"
+						type="button"
+						class="btn btn-warning btn-outline btn-sm"
+						aria-expanded={openClose === 'cancel'}
+						onclick={() => (openClose = openClose === 'cancel' ? null : 'cancel')}
+					>
+						<Ban class="h-4 w-4" strokeWidth={2.5} />
+						Cancel…
+					</button>
+				{/if}
+				{#if canSkip}
+					<button
+						id="task-skip"
+						type="button"
+						class="btn btn-sm"
+						aria-expanded={openClose === 'skip'}
+						onclick={() => (openClose = openClose === 'skip' ? null : 'skip')}
+					>
+						<SkipForward class="h-4 w-4" strokeWidth={2.5} />
+						Skip…
+					</button>
+				{/if}
+				<span class="text-xs text-base-content/50">
+					Publishes <code class="font-mono">task.status</code>. Dependents and their
+					<code class="font-mono">dependsOn</code> edges are left alone.
+				</span>
+			</div>
+			{#if openClose}
+				<form
+					class="space-y-2 rounded-box border border-base-300 p-3"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void retire(openClose!);
+					}}
+				>
+					<p class="text-sm">
+						{openClose === 'cancel'
+							? 'Cancel this task without running it? The trail keeps everything else.'
+							: 'Skip this task as deliberately superseded? It will not run.'}
+					</p>
+					<label class="fieldset-legend" for="task-close-reason">Reason (optional)</label>
+					<input
+						id="task-close-reason"
+						class="input input-bordered input-sm w-full"
+						bind:value={closeReason}
+						placeholder="why this task is retired"
+					/>
+					<div class="flex flex-wrap gap-2">
+						<button
+							type="submit"
+							class="btn btn-warning btn-sm"
+							disabled={retiring !== null}
+						>
+							{retiring === openClose
+								? 'Publishing…'
+								: openClose === 'cancel'
+									? 'Cancel task'
+									: 'Skip task'}
+						</button>
+						<button type="button" class="btn btn-sm" onclick={() => (openClose = null)}>
+							Keep it
+						</button>
+					</div>
+				</form>
+			{/if}
 		{/if}
 
 		<Section id="task-identity" title="Task">

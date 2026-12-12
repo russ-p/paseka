@@ -2,6 +2,7 @@ package taskledger
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"time"
 
@@ -113,6 +114,22 @@ func CanStart(trace TraceSnapshot, taskID string) (TaskSnapshot, error) {
 		return task, ErrDependenciesIncomplete
 	}
 	return task, nil
+}
+
+// CanClose reports whether an operator may retire a task as cancelled or
+// skipped. Only planned and ready work can be closed: in-flight and terminal
+// tasks have their own outcomes, and rewriting one would erase what happened.
+func CanClose(trace TraceSnapshot, taskID string) (TaskSnapshot, error) {
+	task, ok := trace.Tasks[taskID]
+	if !ok {
+		return TaskSnapshot{}, ErrTaskNotFound
+	}
+	switch task.Status {
+	case protocol.TaskStatusPlanned, protocol.TaskStatusReady:
+		return task, nil
+	default:
+		return task, fmt.Errorf("%w: task %q is %q, expected planned or ready", ErrTaskNotClosable, taskID, task.Status)
+	}
 }
 
 // CanRetry reports whether a task may be re-queued via task.ready after failure or a stuck run.

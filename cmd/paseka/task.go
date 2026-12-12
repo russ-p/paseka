@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/russ-p/paseka/internal/colony"
+	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/runs"
 	"github.com/russ-p/paseka/internal/taskledger"
 	"github.com/russ-p/paseka/internal/tasks"
@@ -18,13 +19,15 @@ import (
 func newTaskCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "task",
-		Short: "Inspect and enqueue trace tasks",
+		Short: "Inspect, enqueue, and retire trace tasks",
 	}
 	cmd.AddCommand(newTaskListCmd())
 	cmd.AddCommand(newTaskShowCmd())
 	cmd.AddCommand(newTaskCreateCmd())
 	cmd.AddCommand(newTaskStartCmd())
 	cmd.AddCommand(newTaskRetryCmd())
+	cmd.AddCommand(newTaskCancelCmd())
+	cmd.AddCommand(newTaskSkipCmd())
 	cmd.AddCommand(newTaskRepairCmd())
 	return cmd
 }
@@ -314,6 +317,78 @@ func newTaskRetryCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("trace")
 	_ = cmd.MarkFlagRequired("task")
 	return cmd
+}
+
+func newTaskCancelCmd() *cobra.Command {
+	return newTaskCloseCmd(
+		"cancel",
+		"Cancelled",
+		protocol.TaskStatusCancelled,
+		"Cancel a planned or ready task by publishing task.status",
+		"Retires a planned or ready task the operator has decided not to run: publishes task.status cancelled with the reason as the task summary. In-flight work is stopped with `paseka kill`; a task waiting on human review is closed with the review action instead.",
+	)
+}
+
+func newTaskSkipCmd() *cobra.Command {
+	return newTaskCloseCmd(
+		"skip",
+		"Skipped",
+		protocol.TaskStatusSkipped,
+		"Skip a planned or ready task by publishing task.status",
+		"Retires a planned or ready task that another allocation deliberately supersedes: publishes task.status skipped with the reason as the task summary. Skipped is terminal but is not a failure, a cancellation, or completed work.",
+	)
+}
+
+func newTaskCloseCmd(use, verb string, status protocol.TaskStatus, short, long string) *cobra.Command {
+	var (
+		startDir string
+		traceID  string
+		taskID   string
+		reason   string
+	)
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Long:  long + " Requires NATS.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if traceID == "" {
+				return fmt.Errorf("--trace is required")
+			}
+			if taskID == "" {
+				return fmt.Errorf("--task is required")
+			}
+			if strings.TrimSpace(reason) == "" {
+				return fmt.Errorf("--reason is required")
+			}
+			session, err := openTaskSession(startDir)
+			if err != nil {
+				return err
+			}
+			defer session.Close()
+
+			task, err := tasks.Close(cmd.Context(), session, traceID, taskID, status, reason, "cli")
+			if err != nil {
+				return err
+			}
+			printTaskCloseResult(os.Stdout, verb, task.TaskID, traceID, status, reason)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&startDir, "path", "C", "", "directory inside the git repository")
+	cmd.Flags().StringVar(&traceID, "trace", "", "flight trail id")
+	cmd.Flags().StringVar(&taskID, "task", "", "task id")
+	cmd.Flags().StringVar(&reason, "reason", "", "why the task is retired (stored as its summary)")
+	_ = cmd.MarkFlagRequired("trace")
+	_ = cmd.MarkFlagRequired("task")
+	_ = cmd.MarkFlagRequired("reason")
+	return cmd
+}
+
+func printTaskCloseResult(w io.Writer, verb, taskID, traceID string, status protocol.TaskStatus, reason string) {
+	fmt.Fprintf(w, "%s task %s on trace %s\n", verb, taskID, traceID)
+	fmt.Fprintf(w, "  status: %s\n", status)
+	fmt.Fprintf(w, "  reason: %s\n", strings.TrimSpace(reason))
+	fmt.Fprintln(w, "\nEnsure paseka run is active to apply the task.status event.")
 }
 
 func newTaskRepairCmd() *cobra.Command {

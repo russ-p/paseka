@@ -568,6 +568,66 @@ describe('task detail', () => {
 		expect(screen.getByText(/Add an --format flag/)).toBeInTheDocument();
 	});
 
+	it('offers cancel and skip only for a planned or ready task, and posts the chosen status', async () => {
+		const h = harness(
+			taskBoard({
+				groups: [
+					{
+						status: 'planned',
+						tasks: [
+							taskListItem({
+								status: 'planned',
+								canStart: false,
+								canCancel: true,
+								canSkip: true
+							})
+						]
+					}
+				],
+				taskCounts: { planned: 1 }
+			}),
+			[taskDetail({ status: 'planned', canStart: false, canCancel: true, canSkip: true })]
+		);
+		const posted: Array<{ url: string; body: string }> = [];
+		stubFetch((url, init) => {
+			posted.push({ url, body: String(init?.body ?? '') });
+			return new Response('{"traceId":"trace-01a0bd6963faa14f","taskId":"task-01","status":"cancelled"}');
+		});
+		render(TaskDetail, {
+			store: h.store,
+			traceId: 'trace-01a0bd6963faa14f',
+			taskId: 'task-01',
+			toasts: h.toasts
+		});
+
+		await userEvent.click(await screen.findByRole('button', { name: /Cancel…/ }));
+		await userEvent.type(screen.getByLabelText('Reason (optional)'), 'superseded by the new plan');
+		await userEvent.click(screen.getByRole('button', { name: 'Cancel task' }));
+		await waitFor(() =>
+			expect(posted.some((p) => p.url.endsWith('/cancel'))).toBe(true)
+		);
+		expect(
+			posted.some((p) => p.url.endsWith('/cancel') && p.body.includes('superseded by the new plan'))
+		).toBe(true);
+		await userEvent.click(screen.getByRole('button', { name: /Skip…/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Skip task' }));
+		await waitFor(() => expect(posted.some((p) => p.url.endsWith('/skip'))).toBe(true));
+	});
+
+	it('offers no retire action on a task that is already in flight', async () => {
+		const h = harness(taskBoard(), [taskDetail({ status: 'running', canStart: false })]);
+		render(TaskDetail, {
+			store: h.store,
+			traceId: 'trace-01a0bd6963faa14f',
+			taskId: 'task-01',
+			toasts: h.toasts
+		});
+
+		await screen.findByRole('heading', { name: 'Wire the export format flag' });
+		expect(screen.queryByRole('button', { name: /Cancel/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Skip/ })).not.toBeInTheDocument();
+	});
+
 	it('says where the ledger answered from, because disk and JetStream are different facts', async () => {
 		await openTask();
 

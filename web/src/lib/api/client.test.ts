@@ -4,6 +4,7 @@ import {
 	addTraceEnergy,
 	approveTask,
 	attachmentFilename,
+	cancelTask,
 	createTask,
 	exportTrace,
 	getTask,
@@ -11,6 +12,7 @@ import {
 	listTasks,
 	rejectTask,
 	retryTask,
+	skipTask,
 	startTask,
 	getConfig,
 	getGit,
@@ -523,9 +525,13 @@ describe('task endpoints', () => {
 
 		await startTask('trace 1', 'task 1');
 		await retryTask('trace 1', 'task 1');
+		await cancelTask('trace 1', 'task 1');
+		await skipTask('trace 1', 'task 1');
 
 		expect(mock.mock.calls[0][0]).toBe('/api/traces/trace%201/tasks/task%201/start');
 		expect(mock.mock.calls[1][0]).toBe('/api/traces/trace%201/tasks/task%201/retry');
+		expect(mock.mock.calls[2][0]).toBe('/api/traces/trace%201/tasks/task%201/cancel');
+		expect(mock.mock.calls[3][0]).toBe('/api/traces/trace%201/tasks/task%201/skip');
 	});
 
 	it('carries the review fields, including the ones left off', async () => {

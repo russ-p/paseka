@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -1009,7 +1010,41 @@ func (a *api) handleTraceTasks(w http.ResponseWriter, r *http.Request, traceID s
 		return
 	}
 
+	if len(parts) == 3 && parts[2] == "cancel" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		a.closeTask(w, r, traceID, taskID, CancelTask)
+		return
+	}
+
+	if len(parts) == 3 && parts[2] == "skip" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		a.closeTask(w, r, traceID, taskID, SkipTask)
+		return
+	}
+
 	http.NotFound(w, r)
+}
+
+func (a *api) closeTask(w http.ResponseWriter, r *http.Request, traceID, taskID string, closeFn func(context.Context, colony.Context, string, string, CloseTaskRequest) (CloseTaskResponse, error)) {
+	var req CloseTaskRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+	}
+	res, err := closeFn(r.Context(), a.ctx, traceID, taskID, req)
+	if err != nil {
+		writeTaskError(w, err)
+		return
+	}
+	writeJSON(w, res)
 }
 
 func (a *api) approveTask(w http.ResponseWriter, r *http.Request, traceID, taskID string) {

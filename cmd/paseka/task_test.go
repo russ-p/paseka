@@ -130,6 +130,42 @@ func TestTaskPlanEvent(t *testing.T) {
 	}
 }
 
+func TestTaskCancelAndSkipRequireAReason(t *testing.T) {
+	for _, verb := range []string{"cancel", "skip"} {
+		t.Run(verb+" missing", func(t *testing.T) {
+			root := newRoot()
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs([]string{"task", verb, "--trace", "trace-1", "--task", "task-1"})
+			err := root.Execute()
+			if err == nil || !strings.Contains(err.Error(), "reason") {
+				t.Fatalf("err = %v, want a missing --reason error", err)
+			}
+		})
+		t.Run(verb+" blank", func(t *testing.T) {
+			root := newRoot()
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs([]string{"task", verb, "--trace", "trace-1", "--task", "task-1", "--reason", "  "})
+			err := root.Execute()
+			if err == nil || !strings.Contains(err.Error(), "--reason is required") {
+				t.Fatalf("err = %v, want a blank --reason error", err)
+			}
+		})
+	}
+}
+
+func TestTaskCloseConfirmationNamesTaskAndTrace(t *testing.T) {
+	var out bytes.Buffer
+	printTaskCloseResult(&out, "Cancelled", "task-1", "trace-1", protocol.TaskStatusCancelled, "not needed")
+	got := out.String()
+	for _, want := range []string{"Cancelled task task-1", "trace-1", "cancelled", "not needed"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("confirmation %q missing %q", got, want)
+		}
+	}
+}
+
 func TestTaskRepairDropsEmptyDependencyFromProjection(t *testing.T) {
 	repo := initTopologyFixtureRepoCLI(t)
 	setupCLIHome(t, repo)

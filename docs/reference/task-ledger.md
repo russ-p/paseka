@@ -51,10 +51,16 @@ flowchart LR
 | `completed` | Task gate passed (AFK success or human approval) |
 | `failed` | Adapter run failed or dispatch error; retry with `paseka task retry` or Queen Console |
 | `blocked` | Cannot proceed (manual intervention, or a legacy honey-blocked task recorded before spec 044b) |
-| `skipped` | Eligible work a new allocation deliberately superseded; terminal, and not a failure, cancellation, or completion |
-| `cancelled` | Trace hard-killed via `system.kill`; task will not dispatch again on this trace |
+| `skipped` | Eligible work deliberately superseded before it ran (`paseka task skip` or a new standing allocation); terminal, and not a failure, cancellation, or completion |
+| `cancelled` | Trace hard-killed via `system.kill`, or a task retired with `paseka task cancel`; task will not dispatch again on this trace |
 
 Task lifecycle events use `payload.kind` inside existing top-level event types — no new `EventType` values.
+
+### Retiring planned or ready work
+
+An operator retires a task that has not run yet with `paseka task cancel` (`status=cancelled`) or `paseka task skip` (`status=skipped`). Both publish one `SIGNAL` / `task.status` carrying the reason in `summary`; the Queen Console task detail offers the same two actions on an eligible row. The guard accepts only `planned` and `ready`: `running` work is stopped with `paseka kill`, `waiting_review` work is closed by the review action, and terminal tasks are refused with the current status in the error. A cancellation is also what `system.kill` writes for a non-terminal task; the difference is scope — the kill closes the trail, the verb closes one task.
+
+Only the named task changes. No run is killed, no worktree is touched, and no `dependsOn` edge is dropped, so `paseka doctor` still warns that a planned task depends on a retired one and [`paseka task repair`](../guide/cli.md#paseka-task-repair) stays the explicit remedy. They do not open or close the final gate on their own: the trail's completion predicates read the resulting ledger state.
 
 ### Task phase (`phase`)
 

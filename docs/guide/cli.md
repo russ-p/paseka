@@ -61,7 +61,7 @@ Non-empty **`PASEKA_PROFILE`** selects a profile when the flags are omitted (fla
 | `paseka init`, `bee run --no-bus`, `bee chat`, `session`, `status`, `colony topology`, `nuc`, `console`, `purge` (filesystem only), `export`, `inspect usage`, `inspect metrics`, `inspect conditions`, `skills` | No |
 | `paseka purge --bus` | Yes — requires `nats.url` and `--trace` |
 | `paseka bee run` (default) | Optional — publishes domain events when `nats.url` is configured |
-| `paseka run`, `doctor`, `replay`, `verify`, `signal`, `cue`, `proposal approve\|reject\|discard`, `energy`, `task create`, `task start`, `task retry`, `gate telegram` | Yes |
+| `paseka run`, `doctor`, `replay`, `verify`, `signal`, `cue`, `proposal approve\|reject\|discard`, `energy`, `task create`, `task start`, `task retry`, `task cancel`, `task skip`, `gate telegram` | Yes |
 | `paseka task list`, `paseka task show`, `paseka task repair`, `paseka proposal list`, `export` | Optional — prefers JetStream KV, falls back to filesystem projection |
 
 Default NATS URL after `paseka init`: `nats://127.0.0.1:4222` (see `docker-compose.yml`).
@@ -357,7 +357,7 @@ paseka runs reconcile --trace trace-1
 
 ## `paseka task`
 
-Inspect and enqueue tasks for a trace. Task execution still requires the long-running `paseka run` reactor.
+Inspect, enqueue, and retire tasks for a trace. Task execution still requires the long-running `paseka run` reactor.
 
 ### `paseka task create`
 
@@ -459,6 +459,33 @@ paseka run
 # Terminal 2 — retry after a failed adapter run
 paseka task retry --trace trace-1 --task task-1
 ```
+
+### `paseka task cancel`
+
+Retire a `planned` or `ready` task the operator has decided not to run. Publishes `task.status` with `status=cancelled` and stores `--reason` as the task summary. Requires NATS.
+
+| Flag | Short | Required | Description |
+| ---- | ----- | -------- | ----------- |
+| `--trace` | | yes | Flight trail id |
+| `--task` | | yes | Task id |
+| `--reason` | | yes | Why the task is retired; stored as its summary |
+| `--path` | `-C` | | Colony resolution start directory |
+
+```bash
+paseka task cancel --trace trace-1 --task task-1 --reason "superseded by the new plan"
+```
+
+Only `planned` and `ready` tasks can be cancelled. A `running` task is stopped with [`paseka kill`](#paseka-kill); a task at `waiting_review` is closed with the review action, not this verb. The command publishes exactly one event and prints a confirmation naming the task and trace.
+
+### `paseka task skip`
+
+Retire a `planned` or `ready` task that another allocation deliberately supersedes. Same flags and guard as `task cancel`, with `status=skipped`. Requires NATS.
+
+```bash
+paseka task skip --trace trace-1 --task task-1 --reason "standing tick superseded"
+```
+
+`skipped` is terminal but is not completed work, a failure, or a cancellation. Neither verb rewrites a sibling task or drops a `dependsOn` edge: `paseka doctor` still warns about a dependent left waiting on a retired task, and [`paseka task repair`](#paseka-task-repair) stays the explicit remedy.
 
 ### `paseka task repair`
 
