@@ -8,6 +8,8 @@ import type {
 	Bee,
 	BeeScope,
 	BuildView,
+	CloseTaskRequest,
+	CloseTaskResult,
 	CreateSessionRequest,
 	CreateTaskRequest,
 	CreateTaskResult,
@@ -562,6 +564,30 @@ export function startTask(traceId: string, taskId: string): Promise<StartTaskRes
 export function retryTask(traceId: string, taskId: string): Promise<RetryTaskResult> {
 	return post<RetryTaskResult>(
 		`/traces/${encodeURIComponent(traceId)}/tasks/${encodeURIComponent(taskId)}/retry`
+	);
+}
+
+/** Retire a planned or ready task the operator decided not to run. */
+export function cancelTask(
+	traceId: string,
+	taskId: string,
+	close: CloseTaskRequest = {}
+): Promise<CloseTaskResult> {
+	return post<CloseTaskResult>(
+		`/traces/${encodeURIComponent(traceId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
+		close
+	);
+}
+
+/** Retire a planned or ready task that another allocation deliberately supersedes. */
+export function skipTask(
+	traceId: string,
+	taskId: string,
+	close: CloseTaskRequest = {}
+): Promise<CloseTaskResult> {
+	return post<CloseTaskResult>(
+		`/traces/${encodeURIComponent(traceId)}/tasks/${encodeURIComponent(taskId)}/skip`,
+		close
 	);
 }
 

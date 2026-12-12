@@ -61,6 +61,8 @@ type TaskListItem struct {
 	RunCount             int              `json:"runCount"`
 	CanStart             bool             `json:"canStart"`
 	CanRetry             bool             `json:"canRetry"`
+	CanCancel            bool             `json:"canCancel"`
+	CanSkip              bool             `json:"canSkip"`
 	CanApprove           bool             `json:"canApprove"`
 	CanReject            bool             `json:"canReject"`
 	CanDiscard           bool             `json:"canDiscard"`
@@ -251,6 +253,8 @@ func TaskItemFromSnapshotWithPending(ctx colony.Context, traceID string, snap ta
 		RunCount:             runCount,
 		CanStart:             tasks.CanStartTask(snap, task.TaskID),
 		CanRetry:             tasks.CanRetryTask(snap, task.TaskID),
+		CanCancel:            tasks.CanCloseTask(snap, task.TaskID),
+		CanSkip:              tasks.CanCloseTask(snap, task.TaskID),
 		CanApprove:           canApprove,
 		CanReject:            canReject,
 		CanDiscard:           canDiscard,

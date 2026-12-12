@@ -2,6 +2,15 @@
 
 Shipped features worth calling out. Design records live under `docs/specs/` in the repo (not published on the docs site) — see [Specs index](specs-index.md).
 
+## 2026-12 — Operator `task cancel` and `task skip`
+
+An operator can retire a `planned` or `ready` task without hand-building a `SIGNAL` / `task.status` envelope. `paseka task cancel --trace <id> --task <id> --reason "…"` publishes `status=cancelled`, and `paseka task skip` publishes `status=skipped`, both storing the reason as the task summary. The Console task detail offers the same two actions on an eligible row, so a dead task noticed on the board is retired where it is read.
+
+- **One ledger write path.** Both verbs snapshot the ledger, guard the transition beside `task start` / `task retry` (only `planned` and `ready`; in-flight work stays `paseka kill` and `waiting_review` stays a review action), and publish exactly one event. Terminal tasks are refused with their current status named.
+- **No silent dependency surgery.** Only the named task changes; dependents keep their `dependsOn` edges, so `paseka doctor` still warns and `paseka task repair` remains the explicit remedy.
+
+- Canonical: [CLI](../guide/cli.md#paseka-task-cancel), [Task ledger](../reference/task-ledger.md#retiring-planned-or-ready-work)
+
 ## 2026-12 — Hand-off triage Standing Trail and the `handoff` nuc
 
 Deferred findings no longer evaporate with the combs they were written in. A new `handoff-triage` Forage Cue binds a second Standing Trail, `trail-handoff`, and a new Curator Bee tick that harvests deferral artifacts from finished trails — closing-round `next-steps.md` and Archivist `audit.md` — into one `handoff.md` parking lot, deduplicated against a comb checkpoint and the document itself. A batch tick amortizes attention where a per-trail subscription would train the Beekeeper to ignore retrospectives. The document is a parking lot, not a queue: the tick observes and records, and promotion into the durable backlog (a bloom via a cue, or a backlog commit) stays with the Beekeeper, the same way skill activation does.

@@ -744,6 +744,8 @@ export function taskListItem(overrides: Partial<TaskListItem> = {}): TaskListIte
 		runCount: 0,
 		canStart: true,
 		canRetry: false,
+		canCancel: false,
+		canSkip: false,
 		canApprove: false,
 		canReject: false,
 		canDiscard: false,

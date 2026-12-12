@@ -682,6 +682,9 @@ export interface TaskListItem {
 	runCount: number;
 	canStart: boolean;
 	canRetry: boolean;
+	/** The operator may retire this planned or ready task as cancelled or skipped. */
+	canCancel: boolean;
+	canSkip: boolean;
 	canApprove: boolean;
 	canReject: boolean;
 	canDiscard: boolean;
@@ -775,6 +778,19 @@ export interface StartTaskResult {
 export interface RetryTaskResult {
 	traceId: string;
 	taskId: string;
+	message?: string;
+}
+
+/** Mirrors `console.CloseTaskRequest`; the server fills a Console default when omitted. */
+export interface CloseTaskRequest {
+	reason?: string;
+}
+
+/** Mirrors `console.CloseTaskResponse`. */
+export interface CloseTaskResult {
+	traceId: string;
+	taskId: string;
+	status: string;
 	message?: string;
 }
 

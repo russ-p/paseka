@@ -92,14 +92,6 @@ Follow-ups from [050-trail-attention-state](../specs/050-trail-attention-state.m
 - **Why deferred:** Spec 028 accepted ledger growth for MVP; boards stay usable in the first weeks without a rolling window.
 - **Revisit when:** Operators keep a year of ticks and Console/task list becomes noisy.
 
-#### No `task cancel` or `task skip` verb
-
-- **Kind:** follow-up
-- **Source:** fizman colony feedback (`trace-01a255a441fe4b58`, 2026-12-08), item 2; incident trail `trace-01a25159ee8ae7f4` (2026-12-07)
-- **Summary:** Retiring a planned task an operator decides not to run still requires hand-building a `SIGNAL/task.status` envelope: the incident's dead `fix-01`/`fix-02` entries were cancelled with a raw `paseka signal --payload '{"kind":"task.status","taskId":"…","status":"cancelled",…}'`, because `paseka task --help` offers only create/list/show/start/retry and a new operator has no path at all. Add `paseka task cancel` and `paseka task skip` (`--trace`, `--task`, required `--reason`), wrapping the signal with argument validation, the same ledger CAS `task start`/`task retry` use, and the reason stored as the human summary; expose the same action on the Console task row, where a dead task is first noticed.
-- **Why deferred:** The emergency that exposed it — a plan parked on an unsatisfiable `dependsOn` — now has `paseka task repair` (commit `cc799378`, 2026-12-08), which drops the impossible edges and restores eligibility, so cancellation is no longer the only recovery. A cancel verb needs decisions that repair did not: whether any operator may cancel a task or only the filing agent, what the scheduler does with a planned dependent of a cancelled task (`doctor` already warns; `task repair` drops the edge, which is the wrong intent when the dependency was retired on purpose), and whether cancel and skip are one action or two on the Console row.
-- **Revisit when:** An operator reaches for `paseka signal` to retire a planned task again, or a deliberately cancelled dependency leaves a dependent planned task with no honest CLI path.
-
 ### Event validation and emit
 
 The producers' gate is `paseka event validate` / `event emit`; what it accepts decides what reaches the bus and the ledger. Its known silent-acceptance defect lives in [Bugs](backlog-bugs.md#an-unknown-taskstatus-value-is-accepted-and-silently-ignored).

@@ -2,9 +2,11 @@ package console
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/russ-p/paseka/internal/colony"
+	"github.com/russ-p/paseka/internal/protocol"
 	"github.com/russ-p/paseka/internal/taskledger"
 	"github.com/russ-p/paseka/internal/tasks"
 )
@@ -43,6 +45,19 @@ type StartTaskResponse struct {
 type RetryTaskResponse struct {
 	TraceID string `json:"traceId"`
 	TaskID  string `json:"taskId"`
+	Message string `json:"message,omitempty"`
+}
+
+// CloseTaskRequest is the JSON body for POST .../cancel and .../skip.
+type CloseTaskRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CloseTaskResponse is returned after retiring a planned or ready task.
+type CloseTaskResponse struct {
+	TraceID string `json:"traceId"`
+	TaskID  string `json:"taskId"`
+	Status  string `json:"status"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -126,9 +141,54 @@ func RetryTask(ctx context.Context, colonyCtx colony.Context, traceID, taskID st
 	}, nil
 }
 
+// CancelTask retires a planned or ready task as cancelled.
+func CancelTask(ctx context.Context, colonyCtx colony.Context, traceID, taskID string, req CloseTaskRequest) (CloseTaskResponse, error) {
+	return closeTask(ctx, colonyCtx, traceID, taskID, protocol.TaskStatusCancelled, req)
+}
+
+// SkipTask retires a planned or ready task as skipped.
+func SkipTask(ctx context.Context, colonyCtx colony.Context, traceID, taskID string, req CloseTaskRequest) (CloseTaskResponse, error) {
+	return closeTask(ctx, colonyCtx, traceID, taskID, protocol.TaskStatusSkipped, req)
+}
+
+func closeTask(ctx context.Context, colonyCtx colony.Context, traceID, taskID string, status protocol.TaskStatus, req CloseTaskRequest) (CloseTaskResponse, error) {
+	session, err := tasks.OpenLedger(colonyCtx)
+	if err != nil {
+		return CloseTaskResponse{}, err
+	}
+	defer session.Close()
+
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = defaultCloseReason(status)
+	}
+	task, err := tasks.Close(ctx, session, traceID, taskID, status, reason, "console")
+	if err != nil {
+		return CloseTaskResponse{}, err
+	}
+	return CloseTaskResponse{
+		TraceID: traceID,
+		TaskID:  task.TaskID,
+		Status:  string(status),
+		Message: "Published task.status " + string(status) + ". Ensure paseka run is active to apply it.",
+	}, nil
+}
+
+func defaultCloseReason(status protocol.TaskStatus) string {
+	if status == protocol.TaskStatusSkipped {
+		return "skipped from Queen Console"
+	}
+	return "cancelled from Queen Console"
+}
+
 func mapTaskError(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, taskledger.ErrTaskNotClosable) {
+		// The guard names the current status; drop the package prefix so the
+		// operator reads "task ... is running" rather than a sentinel path.
+		return strings.TrimPrefix(err.Error(), "taskledger: ")
 	}
 	switch err {
 	case taskledger.ErrTaskNotFound:
@@ -155,7 +215,10 @@ func isTaskClientError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "required") || strings.Contains(msg, "invalid") {
+	if errors.Is(err, taskledger.ErrTaskNotClosable) {
+		return true
+	}
+	if strings.Contains(msg, "required") || strings.Contains(msg, "invalid") || strings.Contains(msg, "not found") {
 		return true
 	}
 	switch err {

@@ -1,6 +1,8 @@
 package tasks_test
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -101,4 +103,127 @@ func TestCanRetryTask(t *testing.T) {
 	if tasks.CanRetryTask(snap, "planned") {
 		t.Fatal("planned task should not be retryable")
 	}
+}
+
+// Close publishes exactly one task.status, carries the operator's reason as the
+// summary, and touches only the named task — a dependent's edge stays in place
+// so doctor and task repair remain the explicit remedy.
+func TestClosePublishesOneStatusAndKeepsSiblingEdges(t *testing.T) {
+	const traceID = "trace-close"
+	ledger := taskledger.NewMemoryLedger()
+	plan, err := protocol.NewEvent(traceID, "cli", 0, protocol.EventInsight, protocol.TaskPlanPayload{
+		Kind: protocol.TaskEventPlan,
+		Tasks: []protocol.TaskSpec{
+			{TaskID: "task-1", Title: "Retire me", Bee: "builder"},
+			{TaskID: "task-2", Title: "Keeps its edge", Bee: "builder", DependsOn: []string{"task-1"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	pub := &recordingPublisher{}
+	session := &tasks.LedgerSession{Publisher: pub, Ledger: ledger}
+
+	if _, err := tasks.Close(context.Background(), session, traceID, "task-1", protocol.TaskStatusCancelled, "not doing this", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.events) != 1 {
+		t.Fatalf("published %d events, want exactly one", len(pub.events))
+	}
+	ev := pub.events[0]
+	if ev.Type != protocol.EventSignal {
+		t.Fatalf("event type = %s, want SIGNAL", ev.Type)
+	}
+	var payload protocol.TaskStatusPayload
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Kind != protocol.TaskEventStatus || payload.TaskID != "task-1" ||
+		payload.Status != protocol.TaskStatusCancelled || payload.Summary != "not doing this" {
+		t.Fatalf("payload = %+v", payload)
+	}
+
+	if _, err := ledger.Apply(ev); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := ledger.Snapshot(traceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Tasks["task-1"].Status; got != protocol.TaskStatusCancelled {
+		t.Fatalf("task-1 status = %q, want cancelled", got)
+	}
+	if got := snap.Tasks["task-1"].Summary; got != "not doing this" {
+		t.Fatalf("task-1 summary = %q", got)
+	}
+	if got := snap.Tasks["task-2"].Status; got != protocol.TaskStatusPlanned {
+		t.Fatalf("sibling status = %q, want untouched planned", got)
+	}
+	if got := snap.Tasks["task-2"].DependsOn; len(got) != 1 || got[0] != "task-1" {
+		t.Fatalf("sibling dependsOn = %#v, want the retired edge kept", got)
+	}
+}
+
+func TestCloseRefusesIneligibleInputWithoutPublishing(t *testing.T) {
+	const traceID = "trace-close"
+	ledger := taskledger.NewMemoryLedger()
+	plan, err := protocol.NewEvent(traceID, "cli", 0, protocol.EventInsight, protocol.TaskPlanPayload{
+		Kind: protocol.TaskEventPlan,
+		Tasks: []protocol.TaskSpec{
+			{TaskID: "planned", Title: "Planned work"},
+			{TaskID: "running", Title: "Running work"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	run, err := protocol.NewEvent(traceID, "cli", 0, protocol.EventSignal, protocol.TaskStatusPayload{
+		Kind: protocol.TaskEventStatus, TaskID: "running", Status: protocol.TaskStatusRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.Apply(run); err != nil {
+		t.Fatal(err)
+	}
+	pub := &recordingPublisher{}
+	session := &tasks.LedgerSession{Publisher: pub, Ledger: ledger}
+
+	cases := []struct {
+		name   string
+		taskID string
+		status protocol.TaskStatus
+		reason string
+		want   string
+	}{
+		{"blank reason", "planned", protocol.TaskStatusCancelled, "  ", "reason is required"},
+		{"unknown task", "missing", protocol.TaskStatusCancelled, "gone", `task "missing" not found in trace ` + traceID},
+		{"ineligible status", "running", protocol.TaskStatusCancelled, "stop", `is "running"`},
+		{"wrong status", "planned", protocol.TaskStatusCompleted, "done", "not cancelled or skipped"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tasks.Close(context.Background(), session, traceID, tc.taskID, tc.status, tc.reason, "cli"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if len(pub.events) != 0 {
+				t.Fatalf("published %d events on a refused close", len(pub.events))
+			}
+		})
+	}
+}
+
+type recordingPublisher struct {
+	events []protocol.Event
+}
+
+func (p *recordingPublisher) PublishEvent(_ context.Context, event protocol.Event) error {
+	p.events = append(p.events, event)
+	return nil
 }

@@ -2128,6 +2128,52 @@ func TestReviewQueueAPIHandlers(t *testing.T) {
 		t.Fatalf("discard without nats status = %d body=%s", discardRec.Code, discardRec.Body.String())
 	}
 
+	// A planned or ready task is the one an operator can still retire. The write
+	// needs NATS, so an eligible task answers 503 here while every other status is
+	// refused before publish with the same 400 shape as reject and discard.
+	tasksReq := httptest.NewRequest(http.MethodGet, "/api/traces/"+traceID+"/tasks", nil)
+	tasksRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(tasksRec, tasksReq)
+	if tasksRec.Code != http.StatusOK {
+		t.Fatalf("trace tasks status = %d body=%s", tasksRec.Code, tasksRec.Body.String())
+	}
+	var rows []hiveview.TaskListItem
+	if err := json.NewDecoder(tasksRec.Body).Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	flags := map[string]hiveview.TaskListItem{}
+	for _, row := range rows {
+		flags[row.TaskID] = row
+	}
+	if planned := flags[plannedID]; !planned.CanCancel || !planned.CanSkip {
+		t.Fatalf("planned row close flags = canCancel:%t canSkip:%t, want both true", planned.CanCancel, planned.CanSkip)
+	}
+	if required := flags[requiredID]; required.CanCancel || required.CanSkip {
+		t.Fatalf("waiting_review row close flags = canCancel:%t canSkip:%t, want both false", required.CanCancel, required.CanSkip)
+	}
+
+	for _, verb := range []string{"cancel", "skip"} {
+		plannedReq := httptest.NewRequest(http.MethodPost, "/api/traces/"+traceID+"/tasks/"+plannedID+"/"+verb, bytes.NewBufferString(`{"reason":"not doing this"}`))
+		plannedRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(plannedRec, plannedReq)
+		if plannedRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s planned task without nats status = %d body=%s", verb, plannedRec.Code, plannedRec.Body.String())
+		}
+		ineligibleReq := httptest.NewRequest(http.MethodPost, "/api/traces/"+traceID+"/tasks/"+requiredID+"/"+verb, bytes.NewBufferString(`{"reason":"not doing this"}`))
+		ineligibleRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(ineligibleRec, ineligibleReq)
+		if ineligibleRec.Code != http.StatusBadRequest {
+			t.Fatalf("%s waiting_review task status = %d body=%s", verb, ineligibleRec.Code, ineligibleRec.Body.String())
+		}
+	}
+
+	missingReq := httptest.NewRequest(http.MethodPost, "/api/traces/"+traceID+"/tasks/task-missing/cancel", bytes.NewBufferString(`{"reason":"not doing this"}`))
+	missingRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(missingRec, missingReq)
+	if missingRec.Code != http.StatusBadRequest || !strings.Contains(missingRec.Body.String(), "task-missing") {
+		t.Fatalf("cancel unknown task status = %d body=%s", missingRec.Code, missingRec.Body.String())
+	}
+
 	methodReq := httptest.NewRequest(http.MethodGet, "/api/review-queue", nil)
 	methodReq.Method = http.MethodPost
 	methodRec := httptest.NewRecorder()
