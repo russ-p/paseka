@@ -190,6 +190,10 @@ func mapTaskError(err error) string {
 		// operator reads "task ... is running" rather than a sentinel path.
 		return strings.TrimPrefix(err.Error(), "taskledger: ")
 	}
+	return taskSentinelMessage(err)
+}
+
+func taskSentinelMessage(err error) string {
 	switch err {
 	case taskledger.ErrTaskNotFound:
 		return "task not found"
