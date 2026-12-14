@@ -29,26 +29,8 @@ func (d *Dispatcher) publishRunOutcome(
 	if result == nil {
 		return nil
 	}
-	if d.publisher != nil {
-		for _, ev := range result.Events {
-			if !protocol.IsDomainEvent(ev.Type) {
-				continue
-			}
-			advisePublish(req.Registry, req.Bee, ev, result)
-			if err := d.publisher.PublishEvent(ctx, ev); err != nil {
-				return err
-			}
-		}
-		for _, ev := range synthesized {
-			// Runtime-authored events are not the producing bee's declared
-			// outputs, so the bee's publish rules do not apply to them.
-			if ev.AgentID != protocol.RuntimeAgentID {
-				advisePublish(req.Registry, req.Bee, ev, result)
-			}
-			if err := d.publisher.PublishEvent(ctx, ev); err != nil {
-				return err
-			}
-		}
+	if err := d.publishRunEvents(ctx, req, result, synthesized); err != nil {
+		return err
 	}
 
 	res, err := proposal.Archive(ctx, d.publisher, d.proposalArchiveRequestFromRun(req, bee, baseline, result, explicitProposal))
@@ -60,6 +42,39 @@ func (d *Dispatcher) publishRunOutcome(
 		advisePublish(req.Registry, req.Bee, *res.Event, result)
 	}
 	return err
+}
+
+// publishRunEvents publishes the events the adapter reported, then the ones the
+// runtime synthesized. A colony with no broker configured has nothing to publish.
+func (d *Dispatcher) publishRunEvents(
+	ctx context.Context,
+	req DispatchRequest,
+	result *adapters.RunResult,
+	synthesized []protocol.Event,
+) error {
+	if d.publisher == nil {
+		return nil
+	}
+	for _, ev := range result.Events {
+		if !protocol.IsDomainEvent(ev.Type) {
+			continue
+		}
+		advisePublish(req.Registry, req.Bee, ev, result)
+		if err := d.publisher.PublishEvent(ctx, ev); err != nil {
+			return err
+		}
+	}
+	for _, ev := range synthesized {
+		// Runtime-authored events are not the producing bee's declared
+		// outputs, so the bee's publish rules do not apply to them.
+		if ev.AgentID != protocol.RuntimeAgentID {
+			advisePublish(req.Registry, req.Bee, ev, result)
+		}
+		if err := d.publisher.PublishEvent(ctx, ev); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func shouldAutoPublishMutation(registry *BeeRegistry, bee colony.Bee) bool {
