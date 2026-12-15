@@ -489,33 +489,50 @@ func (r *Reactor) executeDispatches(ctx context.Context, ev protocol.Event, read
 		}
 	}
 
-	directCtx, skipDirect, err := r.directRoutingContext(ev, execCtx)
+	reactionsDispatched, skipDirect, err := r.dispatchDirectReactions(ctx, ev, execCtx)
 	if err != nil {
 		return err
 	}
 	if skipDirect {
-		logDispatchSkip("attempt closed or unknown", ev.TraceID, protocol.PayloadTaskID(ev.Payload), "")
 		return nil
 	}
-	directBees := directCtx.Registry.DirectReactions(ev)
-	if len(directBees) > 0 {
-		logDirectDispatchPlan(ev.TraceID, ev, directReactionRoles(directBees))
+	if reactionsDispatched {
 		dispatched = true
-	}
-	for _, reaction := range directBees {
-		reaction := reaction
-		directCtx := directCtx
-		if err := r.runDispatch(ctx, ev.TraceID, func() error {
-			return r.dispatchReaction(ctx, ev, reaction, directCtx)
-		}); err != nil {
-			return err
-		}
 	}
 
 	if !dispatched {
 		logNoDispatch(ev)
 	}
 	return nil
+}
+
+// dispatchDirectReactions runs the event's direct reactions. The skip flag
+// reports that direct routing was closed, in which case the caller stops
+// without a no-dispatch log.
+func (r *Reactor) dispatchDirectReactions(ctx context.Context, ev protocol.Event, execCtx *trailExecutionContext) (dispatched bool, skip bool, err error) {
+	directCtx, skipDirect, err := r.directRoutingContext(ev, execCtx)
+	if err != nil {
+		return false, false, err
+	}
+	if skipDirect {
+		logDispatchSkip("attempt closed or unknown", ev.TraceID, protocol.PayloadTaskID(ev.Payload), "")
+		return false, true, nil
+	}
+	directBees := directCtx.Registry.DirectReactions(ev)
+	if len(directBees) == 0 {
+		return false, false, nil
+	}
+	logDirectDispatchPlan(ev.TraceID, ev, directReactionRoles(directBees))
+	for _, reaction := range directBees {
+		reaction := reaction
+		directCtx := directCtx
+		if err := r.runDispatch(ctx, ev.TraceID, func() error {
+			return r.dispatchReaction(ctx, ev, reaction, directCtx)
+		}); err != nil {
+			return false, false, err
+		}
+	}
+	return true, false, nil
 }
 
 // runDispatch executes a dispatch synchronously or in the background (NATS path).
