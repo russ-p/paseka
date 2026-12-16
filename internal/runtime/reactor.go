@@ -563,7 +563,7 @@ func (r *Reactor) runDispatch(ctx context.Context, traceID string, fn func() err
 	return fn()
 }
 
-func (r *Reactor) handlePostApplySideEffects(ctx context.Context, ev protocol.Event, execCtx *trailExecutionContext, res taskledger.ApplyResult) error {
+func (r *Reactor) handleDirectPostApplySideEffects(ctx context.Context, ev protocol.Event, res taskledger.ApplyResult) error {
 	if energyAddDetected(ev) {
 		if err := r.afterEnergyAdd(ctx, ev.TraceID); err != nil {
 			return err
@@ -578,6 +578,13 @@ func (r *Reactor) handlePostApplySideEffects(ctx context.Context, ev protocol.Ev
 	}
 	if systemKillDetected(ev) {
 		r.cancelInflightForTrace(ev.TraceID)
+	}
+	return nil
+}
+
+func (r *Reactor) handlePostApplySideEffects(ctx context.Context, ev protocol.Event, execCtx *trailExecutionContext, res taskledger.ApplyResult) error {
+	if err := r.handleDirectPostApplySideEffects(ctx, ev, res); err != nil {
+		return err
 	}
 	if err := r.handleReviewSideEffects(ctx, ev, execCtx); err != nil {
 		return err
