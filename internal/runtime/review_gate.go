@@ -211,6 +211,18 @@ func (r *Reactor) applyTaskCompletedEvent(ctx context.Context, traceID string, c
 		r.syncTaskProjection(res.Trace)
 		r.retainWorkRevision(res.Trace)
 	}
+	if err := r.closeAndPublishTaskCompleted(ctx, traceID, completed); err != nil {
+		return err
+	}
+	for _, t := range res.Ready {
+		if err := r.dispatchReady(ctx, traceID, t, nil, eventIdentity(completed)); err != nil {
+			return err
+		}
+	}
+	return r.maybeActivateFinalReview(ctx, traceID, execCtx)
+}
+
+func (r *Reactor) closeAndPublishTaskCompleted(ctx context.Context, traceID string, completed protocol.Event) error {
 	if taskID := protocol.PayloadTaskID(completed.Payload); taskID != "" {
 		if err := r.closeCompletedTaskAttempt(traceID, taskID, completed.AttemptID); err != nil {
 			runtimeLog.Warn("close task attempt failed", logging.F("error", err.Error()))
@@ -223,12 +235,7 @@ func (r *Reactor) applyTaskCompletedEvent(ctx context.Context, traceID string, c
 			return err
 		}
 	}
-	for _, t := range res.Ready {
-		if err := r.dispatchReady(ctx, traceID, t, nil, eventIdentity(completed)); err != nil {
-			return err
-		}
-	}
-	return r.maybeActivateFinalReview(ctx, traceID, execCtx)
+	return nil
 }
 
 // maybeActivateFinalReview is the single gate boundary: it ensures the closing
