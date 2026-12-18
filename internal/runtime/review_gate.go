@@ -345,13 +345,7 @@ func (r *Reactor) applyAndSync(ctx context.Context, ev protocol.Event) error {
 		r.syncTaskProjection(res.Trace)
 		r.retainWorkRevision(res.Trace)
 	}
-	if taskID := protocol.PayloadTaskID(ev.Payload); taskID != "" {
-		if task, ok := res.Trace.Tasks[taskID]; ok && terminalTaskStatus(task.Status) {
-			if err := r.closeCompletedTaskAttempt(ev.TraceID, taskID, ev.AttemptID); err != nil {
-				runtimeLog.Warn("close task attempt failed", logging.F("error", err.Error()))
-			}
-		}
-	}
+	r.closeTerminalTaskAttempt(&res.Trace, ev)
 	r.rememberLocalEvent(ev)
 	if bus.PublisherAvailable(r.publisher) {
 		if err := r.publisher.PublishEvent(ctx, ev); err != nil {
@@ -359,6 +353,18 @@ func (r *Reactor) applyAndSync(ctx context.Context, ev protocol.Event) error {
 		}
 	}
 	return nil
+}
+
+func (r *Reactor) closeTerminalTaskAttempt(trace *taskledger.TraceSnapshot, ev protocol.Event) {
+	taskID := protocol.PayloadTaskID(ev.Payload)
+	if taskID == "" {
+		return
+	}
+	if task, ok := trace.Tasks[taskID]; ok && terminalTaskStatus(task.Status) {
+		if err := r.closeCompletedTaskAttempt(ev.TraceID, taskID, ev.AttemptID); err != nil {
+			runtimeLog.Warn("close task attempt failed", logging.F("error", err.Error()))
+		}
+	}
 }
 
 func unmarshalPayload(raw []byte, out any) error {
