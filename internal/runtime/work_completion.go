@@ -299,14 +299,8 @@ func (r *Reactor) publishCompletion(ctx context.Context, snap taskledger.TraceSn
 		// boundary or reactor restart retries the same identity.
 		return nil
 	}
-	for _, ref := range []string{completion.ResultRef, completion.MetricsRef} {
-		path, err := runs.ResolveTrailRef(r.colony.ColonyRoot, ref)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("runtime: completion %q evidence %q is not readable: %w", completion.CompletionID, ref, err)
-		}
+	if err := r.verifyCompletionEvidence(completion); err != nil {
+		return err
 	}
 	ev, err := protocol.NewEvent(snap.TraceID, protocol.RuntimeAgentID, 0, protocol.EventSignal, protocol.TrailWorkCompletedPayload{
 		Kind:         protocol.SignalTrailWorkCompleted,
@@ -338,6 +332,19 @@ func (r *Reactor) publishCompletion(ctx context.Context, snap taskledger.TraceSn
 		)
 	}
 	r.retainWorkCompletion(snap.TraceID, snap.WorkRevision, completion)
+	return nil
+}
+
+func (r *Reactor) verifyCompletionEvidence(completion taskledger.WorkCompletionSnapshot) error {
+	for _, ref := range []string{completion.ResultRef, completion.MetricsRef} {
+		path, err := runs.ResolveTrailRef(r.colony.ColonyRoot, ref)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("runtime: completion %q evidence %q is not readable: %w", completion.CompletionID, ref, err)
+		}
+	}
 	return nil
 }
 
