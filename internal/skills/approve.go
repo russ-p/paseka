@@ -503,17 +503,9 @@ func writeProvenanceEdits(manifest []byte, provenance map[string]string, remove 
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("invalid frontmatter: the document is not a mapping")
 	}
-	root := doc.Content[0]
-	metadata := mappingChild(root, "metadata")
-	if metadata == nil {
-		root.Content = append(root.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "metadata"},
-			&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"},
-		)
-		metadata = root.Content[len(root.Content)-1]
-	}
-	if metadata.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("invalid frontmatter: metadata must be a mapping")
+	metadata, err := provenanceMetadata(doc.Content[0])
+	if err != nil {
+		return nil, err
 	}
 
 	keys := make([]string, 0, len(provenance))
@@ -538,6 +530,23 @@ func writeProvenanceEdits(manifest []byte, provenance map[string]string, remove 
 	builder.WriteString("---\n")
 	builder.WriteString(body)
 	return []byte(builder.String()), nil
+}
+
+// provenanceMetadata finds the metadata mapping under root, creating it when
+// absent and rejecting a non-mapping value.
+func provenanceMetadata(root *yaml.Node) (*yaml.Node, error) {
+	metadata := mappingChild(root, "metadata")
+	if metadata == nil {
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "metadata"},
+			&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"},
+		)
+		metadata = root.Content[len(root.Content)-1]
+	}
+	if metadata.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("invalid frontmatter: metadata must be a mapping")
+	}
+	return metadata, nil
 }
 
 // mappingChild returns the value node for key, or nil when the mapping has no
