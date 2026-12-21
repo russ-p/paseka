@@ -183,30 +183,12 @@ func ParseProposalReference(raw, defaultTrail string) (ProposalReference, error)
 		)
 	}
 	var ref ProposalReference
-	if strings.Contains(text, "/") {
-		parts := strings.Split(text, "/")
-		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-			return ProposalReference{}, fmt.Errorf(
-				"invalid proposal reference %q: a proposal reference is <skill> or <trail>/<skill>", raw,
-			)
-		}
-		trail := strings.TrimSpace(parts[0])
-		if !validTrailToken(trail) {
-			return ProposalReference{}, fmt.Errorf(
-				"invalid proposal reference %q: %q is not a trail id", raw, trail,
-			)
-		}
-		if defaultTrail != "" && defaultTrail != trail {
-			return ProposalReference{}, fmt.Errorf(
-				"invalid proposal reference %q: it names trail %s but --trail is %s", raw, trail, defaultTrail,
-			)
-		}
-		ref.Trail = trail
-		text = strings.TrimSpace(parts[1])
-	} else {
-		ref.Trail = defaultTrail
+	trail, nameText, err := splitProposalReference(raw, text, defaultTrail)
+	if err != nil {
+		return ProposalReference{}, err
 	}
-	name, err := ParseReference(text)
+	ref.Trail = trail
+	name, err := ParseReference(nameText)
 	if err != nil {
 		return ProposalReference{}, fmt.Errorf("invalid proposal reference %q: %w", raw, err)
 	}
@@ -217,6 +199,32 @@ func ParseProposalReference(raw, defaultTrail string) (ProposalReference, error)
 	}
 	ref.Name = name.String()
 	return ref, nil
+}
+
+// splitProposalReference splits a trimmed reference into its optional trail and
+// skill name, validating the trail against defaultTrail.
+func splitProposalReference(raw, text, defaultTrail string) (string, string, error) {
+	if !strings.Contains(text, "/") {
+		return defaultTrail, text, nil
+	}
+	parts := strings.Split(text, "/")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", fmt.Errorf(
+			"invalid proposal reference %q: a proposal reference is <skill> or <trail>/<skill>", raw,
+		)
+	}
+	trail := strings.TrimSpace(parts[0])
+	if !validTrailToken(trail) {
+		return "", "", fmt.Errorf(
+			"invalid proposal reference %q: %q is not a trail id", raw, trail,
+		)
+	}
+	if defaultTrail != "" && defaultTrail != trail {
+		return "", "", fmt.Errorf(
+			"invalid proposal reference %q: it names trail %s but --trail is %s", raw, trail, defaultTrail,
+		)
+	}
+	return trail, strings.TrimSpace(parts[1]), nil
 }
 
 // Resolve returns the rows one reference names. A bare name that matches more
