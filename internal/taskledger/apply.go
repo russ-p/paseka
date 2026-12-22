@@ -370,8 +370,10 @@ func reduceVerification(trace TraceSnapshot, event protocol.Event, now time.Time
 	}
 	trace.Tasks[payload.TaskID] = task
 	trace = admitFirstStatus(trace, task, hadStatus)
-	step := reduceStep{trace: trace, changed: true}
+	return promoteAfterVerification(reduceStep{trace: trace, changed: true}, now), nil
+}
 
+func promoteAfterVerification(step reduceStep, now time.Time) reduceStep {
 	var promoted []TaskSnapshot
 	var promotedChanged bool
 	step.trace, promoted, promotedChanged = tryPromotePendingReady(step.trace, now)
@@ -388,7 +390,7 @@ func reduceVerification(trace TraceSnapshot, event protocol.Event, now time.Time
 		step.ready = append(step.ready, candidate)
 		step.changed = true
 	}
-	return step, nil
+	return step
 }
 
 func reduceMutation(trace TraceSnapshot, event protocol.Event, now time.Time) (reduceStep, error) {
