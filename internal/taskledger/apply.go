@@ -426,11 +426,8 @@ func reduceTaskStatus(trace TraceSnapshot, event protocol.Event, now time.Time) 
 	if payload.Kind != protocol.TaskEventStatus {
 		return skipStep(trace), nil
 	}
-	if payload.TaskID == "" {
-		return reduceStep{}, fmt.Errorf("taskledger: task.status missing taskId")
-	}
-	if payload.Status == "" {
-		return reduceStep{}, fmt.Errorf("taskledger: task.status missing status")
+	if err := validateTaskStatusPayload(payload); err != nil {
+		return reduceStep{}, err
 	}
 	if killBlocks(trace) {
 		return skipStep(trace), nil
@@ -463,6 +460,16 @@ func reduceTaskStatus(trace TraceSnapshot, event protocol.Event, now time.Time) 
 		trace, _ = ConsumeTaskPendingDispatches(trace, payload.TaskID, now)
 	}
 	return reduceStep{trace: trace, changed: true}, nil
+}
+
+func validateTaskStatusPayload(payload protocol.TaskStatusPayload) error {
+	if payload.TaskID == "" {
+		return fmt.Errorf("taskledger: task.status missing taskId")
+	}
+	if payload.Status == "" {
+		return fmt.Errorf("taskledger: task.status missing status")
+	}
+	return nil
 }
 
 func reduceTaskReady(trace TraceSnapshot, event protocol.Event, now time.Time) (reduceStep, error) {
