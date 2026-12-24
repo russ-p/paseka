@@ -178,27 +178,27 @@ func ResolvePendingDispatch(trace TraceSnapshot, dispatchID string, status Pendi
 	if status == "" {
 		status = PendingDispatchConsumed
 	}
-	target := -1
-	for i := range trace.PendingDispatches {
-		if trace.PendingDispatches[i].ID == dispatchID && trace.PendingDispatches[i].Status.Active() {
-			target = i
-			break
-		}
-	}
-	if target == -1 {
-		for i := len(trace.PendingDispatches) - 1; i >= 0; i-- {
-			if trace.PendingDispatches[i].ID == dispatchID {
-				target = i
-				break
-			}
-		}
-	}
+	target := pendingDispatchTargetIndex(trace, dispatchID)
 	if target == -1 || trace.PendingDispatches[target].Status == status {
 		return trace, false
 	}
 	trace.PendingDispatches[target].Status = status
 	trace.PendingDispatches[target].UpdatedAt = time.Now().UTC()
 	return trace, true
+}
+
+func pendingDispatchTargetIndex(trace TraceSnapshot, dispatchID string) int {
+	for i := range trace.PendingDispatches {
+		if trace.PendingDispatches[i].ID == dispatchID && trace.PendingDispatches[i].Status.Active() {
+			return i
+		}
+	}
+	for i := len(trace.PendingDispatches) - 1; i >= 0; i-- {
+		if trace.PendingDispatches[i].ID == dispatchID {
+			return i
+		}
+	}
+	return -1
 }
 
 // MarkPendingDispatchUnresolved closes a deferred item whose source event can
