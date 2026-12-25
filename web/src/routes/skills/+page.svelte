@@ -117,9 +117,9 @@
 				selection carries each one, and the proposals the trails hold.
 			</p>
 			<p class="text-xs text-base-content/50">
-				A proposal is reviewed here and decided here: Approve shows the validated install
-				plan before anything is written, and Refuse records the decision. Neither writes a
-				commit; trialling, disabling, and removing remain shell verbs.
+				A proposal is reviewed and decided here: Approve shows the validated install plan
+				before the working tree changes, and Refuse records the decision. Trialling,
+				disabling, and removing a skill are CLI operations.
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
@@ -141,8 +141,8 @@
 	{/if}
 
 	{#if store.lastMessage}
-		<!-- The decision's receipt: installing is a working-tree change the operator
-		     has to commit, and refusing is a terminal decision on the bundle. -->
+		<!-- The decision's receipt: installing changes the working tree, and refusing
+		     is a terminal decision on the bundle. -->
 		<div class="alert alert-success" role="status">
 			<span>{store.lastMessage}</span>
 			<button type="button" class="btn btn-ghost btn-xs" onclick={() => store.clearMessage()}>

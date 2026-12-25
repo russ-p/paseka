@@ -70,10 +70,10 @@
 		{
 			key: 'configured',
 			label: 'File',
-			// Whether the operator has a file to edit at all, which is a different
-			// question from what the loader inferred — and the reason `Binary` can
-			// carry a value nobody wrote.
-			text: (adapter) => (adapter.configured ? 'present' : 'inferred'),
+			// Whether a file configures this adapter at all, which is a different
+			// question from the value it carries — and the reason `Binary` can carry
+			// a value nobody wrote.
+			text: (adapter) => (adapter.configured ? 'YAML' : 'default'),
 			secondary: true
 		}
 	];
@@ -167,10 +167,9 @@
 				<!-- A credential is a reference here and in the adapter itself: what the
 				     console shows is the variable the adapter reads, and whether it resolves. -->
 				<p class="mb-3 text-xs text-base-content/50">
-					Each adapter's key is read from a named environment variable at call time, so
-					secrets are never stored in the colony config. The <b>File</b> column says whether
-					the value came from <span class="font-mono">adapters/&lt;name&gt;.yaml</span> or was
-					inferred from a default.
+					Each adapter's key is given as an environment variable name, so secrets are never
+					stored in config. The <b>File</b> column shows whether the value comes from YAML or
+					a default.
 				</p>
 				<DataTable
 					label="Adapter credentials"
@@ -244,12 +243,12 @@
 						},
 						{
 							label: 'Terminal',
-							// The loader's own word for the fallback is already `default`, so
-							// annotating it would read "default (the default)"; the hint says it.
+							// The fallback word is already `default`, so annotating it would
+							// read "default (the default)"; the hint says it.
 							value: config.terminal.terminal,
 							hint: config.terminal.configured
 								? []
-								: ['Not written anywhere — the loader falls back to this.']
+								: ['Not set in the config — using the default.']
 						}
 					]}
 				/>

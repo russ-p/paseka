@@ -46,6 +46,11 @@ describe('skills route', () => {
 		render(Skills, { store: harness() });
 		await waitFor(() => expect(screen.getByRole('region', { name: 'Store inventory' })).toBeInTheDocument());
 
+		expect(
+			screen.getByText(/Trialling, disabling, and removing a skill are CLI operations/)
+		).toBeInTheDocument();
+		expect(screen.queryByText(/writes a commit/)).not.toBeInTheDocument();
+
 		const table = storeTable();
 		// The server expands the wildcard, so a role is a name rather than `*`.
 		expect(cellOf(table, 'paseka-release', 'Roles')).toHaveTextContent('builder, docs');
@@ -360,6 +365,7 @@ describe('skills route', () => {
 
 		// The dialog says the decision is terminal for the bundle before it is taken.
 		expect(within(dialog).getByText(/terminal for this bundle/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/decision is recorded/)).toBeInTheDocument();
 		await user.type(
 			within(dialog).getByRole('textbox', { name: 'Reason (optional)' }),
 			'one incident, not a procedure'

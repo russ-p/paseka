@@ -156,7 +156,7 @@
 					: await retryTask(task.traceId, task.taskId);
 			toasts.push(
 				'success',
-				result.message ?? (action === 'start' ? 'Published task.ready' : 'Published task.ready to retry')
+				result.message ?? (action === 'start' ? 'Task started' : 'Task started again')
 			);
 			await store.refresh();
 			await store.select(task.traceId, task.taskId);
@@ -186,8 +186,7 @@
 					: await skipTask(task.traceId, task.taskId, close);
 			toasts.push(
 				'success',
-				result.message ??
-					`Published task.status ${action === 'cancel' ? 'cancelled' : 'skipped'}`
+				result.message ?? `Task ${action === 'cancel' ? 'cancelled' : 'skipped'}`
 			);
 			openClose = null;
 			closeReason = '';
@@ -294,8 +293,13 @@
 						{acting === 'retry' ? 'Retrying…' : 'Retry'}
 					</button>
 				{/if}
-				<span class="text-xs text-base-content/50">
-					Publishes <code class="font-mono">task.ready</code> so a dispatcher picks the task up.
+				<span class="flex flex-wrap gap-x-2 text-xs text-base-content/50">
+					{#if canStart}
+						<span>Starts this task.</span>
+					{/if}
+					{#if canRetry}
+						<span>Starts this task again after a failed attempt.</span>
+					{/if}
 				</span>
 			</div>
 		{/if}
@@ -329,9 +333,13 @@
 						Skip…
 					</button>
 				{/if}
-				<span class="text-xs text-base-content/50">
-					Publishes <code class="font-mono">task.status</code>. Dependents and their
-					<code class="font-mono">dependsOn</code> edges are left alone.
+				<span class="flex flex-wrap gap-x-2 text-xs text-base-content/50">
+					{#if canCancel}
+						<span>Stops this task; dependents keep their dependencies.</span>
+					{/if}
+					{#if canSkip}
+						<span>Skips this task; dependents keep their dependencies.</span>
+					{/if}
 				</span>
 			</div>
 			{#if openClose}
@@ -361,7 +369,9 @@
 							disabled={retiring !== null}
 						>
 							{retiring === openClose
-								? 'Publishing…'
+								? openClose === 'cancel'
+									? 'Cancelling…'
+									: 'Skipping…'
 								: openClose === 'cancel'
 									? 'Cancel task'
 									: 'Skip task'}
@@ -419,8 +429,7 @@
 		>
 			{#if linkedRuns.length === 0}
 				<p class="text-base-content/70">
-					No runs yet. A task's runs appear once a bee picks it up and the dispatcher starts a
-					run for it.
+					No runs yet. A task's runs appear once a bee picks this task up.
 				</p>
 			{:else}
 				<ul class="space-y-2" aria-label="Linked runs">

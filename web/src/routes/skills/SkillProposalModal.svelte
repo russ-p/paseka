@@ -220,8 +220,8 @@
 				<p class="text-sm text-base-content/70">
 					Refusing <span class="font-mono">{detail.name}</span> from
 					<span class="font-mono">{detail.trail}</span> is terminal for this bundle. It
-					cannot be approved or trialled afterwards. The decision is machine-local and
-					disappears with the trail; nothing is committed.
+					cannot be approved or trialled afterwards. The decision is recorded and is
+					machine-local, so it disappears with the trail.
 				</p>
 				<label class="form-control w-full">
 					<span class="label-text">Reason (optional)</span>

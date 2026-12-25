@@ -70,7 +70,7 @@ describe('Header', () => {
 		});
 
 		expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
-		expect(screen.getByRole('status')).toHaveTextContent('Reconnecting to the console event stream.');
+		expect(screen.getByRole('status')).toHaveTextContent('Reconnecting to the console…');
 	});
 
 	it('renders live stream and dashboard status', () => {

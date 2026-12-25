@@ -103,11 +103,8 @@
 	{:else if visibleGroups.length === 0}
 		<div class="card bg-base-100 shadow-sm">
 			<div class="card-body items-center py-16 text-center">
-				<h2 class="card-title text-xl">No tasks</h2>
-				<p class="text-base-content/70">
-					The board is empty. A task arrives when a planner publishes
-					<code class="font-mono">task.plan</code>, or when you create one here.
-				</p>
+				<h2 class="card-title text-xl">No tasks yet</h2>
+				<p class="text-base-content/70">Create one to get started.</p>
 				<button type="button" class="btn btn-primary btn-sm mt-2" onclick={() => (creating = true)}>
 					New task
 				</button>

@@ -132,17 +132,14 @@
 		<div class="min-w-0 max-w-3xl space-y-1">
 			<h1 class="text-3xl font-bold">Bees</h1>
 			<p class="text-base-content/70">{beesHeadline(bees.length)}</p>
-			<!-- The roster is every bee, not only the launchable ones, so the two things an
-			     operator cannot see anywhere else are said here: a script bee runs headless
-			     and cannot be started as a session, and a colony-root bee writes to the
-			     checkout itself rather than to an isolated worktree. -->
+			<!-- The roster is every bee, not only the launchable ones, so the two consequences
+			     an operator cannot see anywhere else are said in one line: a script bee is
+			     started through Run bee, and a colony-root bee writes to the checkout itself
+			     rather than to an isolated worktree. -->
 			<p class="text-xs text-base-content/50">
-				Every bee in <span class="font-mono">.paseka/bees</span>, including the ones an adapter
-				runs headless — a <span class="font-mono">script</span> bee cannot be started as a
-				interactive session, so it is listed without the intents a launch would offer, and
-				<span class="font-mono">Run bee</span> is how it is given work instead. A bee marked
-				<span class="font-mono">worktree</span> mutates code inside
-				<span class="font-mono">.paseka/worktrees</span>; the rest work against the colony root.
+				Script bees cannot host an interactive session and run through
+				<span class="font-mono">Run bee</span>; worktree bees change an isolated copy, and the
+				rest write to the colony root.
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
