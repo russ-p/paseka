@@ -520,12 +520,12 @@
 	{/if}
 
 	<p class="text-xs text-base-content/60">
-		A hatched strip marks a day whose executions reported no usage; a dotted strip marks a day
-		with an execution still in flight. The daily table below is the authoritative reading of the
+		A hatched strip marks a day whose executions reported no usage and a dotted strip marks a day
+		with an execution still in flight; the daily table below is the authoritative reading of the
 		same numbers.
 		{#if onSelectDay}
-			Select a day column to narrow the range to that day; the range you were reading comes back
-			when you remove the day chip.
+			Select a day column to narrow the range to that day; remove the day chip to restore the range
+			you were reading.
 		{/if}
 	</p>
 </section>

@@ -123,12 +123,13 @@ describe('topology route', () => {
 		expect(screen.getByText(/bee:scout --> event:task.ready/)).toBeInTheDocument();
 	});
 
-	it('says when the server returned no Mermaid rather than an empty box', async () => {
+	it('says the diagram is unavailable when Mermaid is missing rather than showing an empty box', async () => {
 		const { store } = harness(topology({ mermaid: '' }));
 		render(TopologyView, { store, status: statusStore() });
 		await waitFor(() => expect(screen.getByText('Bees')).toBeInTheDocument());
 
 		expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+		expect(screen.getByText('No Mermaid diagram is available for this topology.')).toBeInTheDocument();
 	});
 
 	it('refreshes on demand, because the projection only changes on a commit', async () => {

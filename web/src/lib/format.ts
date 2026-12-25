@@ -911,8 +911,7 @@ export function systemCpuPending(host: HostStatus | null): boolean {
 }
 
 export const cpuPendingHint = [
-	'CPU percent is the difference between two /proc/stat samples.',
-	'It appears on the next poll.'
+	'A CPU reading needs two samples; it appears on the next poll.'
 ];
 
 /** Which box this is. Every row is conditional, so a degraded snapshot is quiet rather than padded. */

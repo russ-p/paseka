@@ -131,9 +131,9 @@
 	<header class="space-y-1">
 		<h1 class="text-3xl font-bold">System</h1>
 		<p class="text-base-content/70">
-			The OS as seen by the <span class="font-mono">paseka console</span> process. Observe-only:
-			there are no kill, nice, or signal controls here, and a process name is a hint that work is
-			happening, not a ledger of what the colony started.
+			Machine metrics and running processes for this host. Observe-only: there are no kill, nice,
+			or signal controls here, and a process name is a hint that work is happening, not a ledger
+			of what the colony started.
 		</p>
 	</header>
 
@@ -205,10 +205,8 @@
 		<Section id="system-identity" title="Identity">
 			<MetaList rows={identityRows} label="Host identity" columns={2} />
 			<p class="mt-3 text-xs text-base-content/50">
-				In a container this is the container's PID namespace, and the process list is the
-				interesting part of it. Memory and load still come from the host's
-				<code class="font-mono">/proc</code> unless cgroups hide it, so treat them as the machine
-				rather than a container limit.
+				In a container, the process list is the container's own, while memory and load usually
+				describe the whole machine.
 			</p>
 		</Section>
 
@@ -227,7 +225,7 @@
 				columns={processColumns}
 				rows={processes}
 				rowKey={(process) => String(process.pid)}
-				emptyMessage="No process list — unavailable on this OS, or /proc could not be read."
+				emptyMessage="No process list is available on this system."
 				filterLabel="Filter processes"
 				filterPlaceholder="name, command, pid"
 				pageSize={25}
@@ -235,9 +233,8 @@
 			<!-- The two CPU numbers on this page have different denominators, and a row
 			     reading 172% next to a tile reading 15% otherwise looks like a bug. -->
 			<p class="text-xs text-base-content/50">
-				CPU per process is measured against one core, so a busy row reads above 100% on a
-				multi-core box; the CPU tile above is the whole machine. Kernel threads are omitted, and
-				the server sends the 25 busiest processes rather than every pid on the box.
+				Per-process CPU is measured against one core, so a busy row can read above 100%; the CPU
+				tile above is the whole machine.
 			</p>
 		</Section>
 
@@ -276,7 +273,7 @@
 				columns={adapterColumns}
 				rows={adapters.adapters}
 				rowKey={(adapter) => adapter.name}
-				emptyMessage="No agent CLI reported — the server probed none."
+				emptyMessage="No agent CLIs were found on this system."
 				filterLabel="Filter agent CLIs"
 				filterPlaceholder="name, binary, version"
 				pageSize={0}
@@ -288,18 +285,15 @@
 				loading={adapters.loading && !adapters.probed}
 			/>
 			<p class="mt-3 text-xs text-base-content/50">
-				Which agent CLIs this box can launch, probed against the binary the colony resolved for
-				each adapter — so a <span class="font-mono">binary:</span> in
-				<span class="font-mono">~/.config/paseka/&lt;slug&gt;/adapters/&lt;name&gt;.yaml</span>
-				is what the row reports, not the loader's default. A row reading
-				<span class="font-mono">not found</span> is the adapter's state, not a fault: the colony
-				can still declare bees for it, and the console says nothing about credentials — the
-				version probe runs without them.
+				Agent CLIs this machine can launch, checked against the binary the colony will actually
+				run for each adapter. A row reading <span class="font-mono">not found</span> is a state,
+				not a fault: the colony can still declare bees for it, and the check only looks for the
+				binary and its version, not credentials.
 			</p>
 			<p class="mt-1 text-xs text-base-content/50">
 				<span class="font-mono">script</span> is absent on purpose: its binary is whatever each
-				bee's <span class="font-mono">command:</span> says, so there is no single entry here to
-				look for. Refresh re-runs the probe; the server caches the answer until you do.
+				bee's <span class="font-mono">command:</span> says, so there is no single entry to look
+				for. Refresh re-checks the CLIs on this machine.
 			</p>
 		</Section>
 	{/if}
