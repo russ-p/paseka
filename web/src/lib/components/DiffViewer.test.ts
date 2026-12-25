@@ -115,7 +115,7 @@ describe('DiffViewer', () => {
 		it('says a truncated patch is incomplete rather than rendering it as whole', () => {
 			render(DiffViewer, { diff: mergeDiff({ truncated: true }) });
 
-			expect(screen.getByRole('alert')).toHaveTextContent('Diff truncated at the server’s size cap');
+			expect(screen.getByRole('alert')).toHaveTextContent('The diff is truncated — open the worktree locally for the full patch.');
 			// And the last file says so too, because the cut lands inside it rather
 			// than between files.
 			expect(within(screen.getByLabelText('Changed files')).getByText(/· trunc/)).toBeInTheDocument();
