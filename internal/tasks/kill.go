@@ -26,15 +26,22 @@ func KillTrace(ctx context.Context, session *LedgerSession, in KillTraceInput) (
 	return killTrace(ctx, session.Colony.Slug, session.Ledger, session.Publisher, in)
 }
 
-func killTrace(ctx context.Context, slug string, ledger taskledger.Ledger, pub eventPublisher, in KillTraceInput) (taskledger.TraceSnapshot, error) {
+func validateKillTrace(ledger taskledger.Ledger, pub eventPublisher, traceID string) error {
 	if ledger == nil {
-		return taskledger.TraceSnapshot{}, fmt.Errorf("task ledger is required")
+		return fmt.Errorf("task ledger is required")
 	}
 	if pub == nil {
-		return taskledger.TraceSnapshot{}, fmt.Errorf("nats client is required")
+		return fmt.Errorf("nats client is required")
 	}
-	if in.TraceID == "" {
-		return taskledger.TraceSnapshot{}, fmt.Errorf("trace id is required")
+	if traceID == "" {
+		return fmt.Errorf("trace id is required")
+	}
+	return nil
+}
+
+func killTrace(ctx context.Context, slug string, ledger taskledger.Ledger, pub eventPublisher, in KillTraceInput) (taskledger.TraceSnapshot, error) {
+	if err := validateKillTrace(ledger, pub, in.TraceID); err != nil {
+		return taskledger.TraceSnapshot{}, err
 	}
 
 	before, err := ledger.Snapshot(in.TraceID)
