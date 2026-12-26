@@ -502,10 +502,10 @@
 	<header class="space-y-2">
 		<h1 class="text-3xl font-bold">Usage</h1>
 		<p class="text-base-content/70">
-			Token volume the colony recorded over retained runs, split into input, output, reasoning,
-			cache read, and cache write. These are tokens, not money: a cache-heavy model can show
-			millions of tokens at a small cost. Recorded provider cost appears in the daily table only
-			where an adapter reported it, with the number of executions that did.
+			Token usage recorded over retained runs, split into input, output, reasoning, cache read, and
+			cache write. Tokens are not money: a cache-heavy model can show millions of tokens at a small
+			cost, and recorded provider cost appears only where an adapter reported it, with the count of
+			executions that did.
 		</p>
 	</header>
 
@@ -547,7 +547,7 @@
 			class="btn btn-sm btn-outline ml-auto"
 			onclick={() => store.refresh()}
 			disabled={store.loading}
-			title="Scan the retained runs again, bypassing the short-lived cache"
+			title="Re-read the retained runs"
 		>
 			Refresh
 		</button>
@@ -828,14 +828,14 @@
 					<p>{coverageSentence}</p>
 					{#if store.report.earliestRetainedAt}
 						<p>
-							The report covers retained trails only: the retained record begins
-							{formatTimestamp(store.report.earliestRetainedAt)}. Spend from trails whose records
-							were pruned is absent rather than counted as zero.
+							The report covers retained trails only: records begin
+							{formatTimestamp(store.report.earliestRetainedAt)}, and spend from pruned trails is
+							absent rather than zero.
 						</p>
 					{:else}
 						<p>
-							The report covers retained trails only, and no retained execution record is dated.
-							Spend from trails whose records were pruned is absent rather than counted as zero.
+							The report covers retained trails only, and no retained execution record is dated;
+							spend from pruned trails is absent rather than zero.
 						</p>
 					{/if}
 					{#if predatesRetained}
@@ -893,17 +893,18 @@
 					rowActivate={breakdownRowActivate}
 				/>
 				<p class="text-xs text-base-content/50">
-					Ranked by token volume. Share is the key's part of the {formatTokenCount(
+					Ranked by token volume; Share is the key's part of the {formatTokenCount(
 						axisTotalTokens
-					)} tokens reported in this period; the chart draws the top keys and groups the rest as
-					other, while this table lists every key. A component has no execution count or cost of its
-					own, because a run reports every component at once. Recorded cost appears only where an
-					execution reported it, with the count that did.
-					{#if filterAxis}
-						Selecting a row adds its key to the filters without leaving the range, and selecting it
-						again removes it.
-					{/if}
+					)} tokens reported in this period. A component has no execution count or cost of its own,
+					the chart groups all but the top keys as other while this table lists every key, and
+					recorded cost appears only where an execution reported it, with the count that did.
 				</p>
+				{#if filterAxis}
+					<p class="text-xs text-base-content/50">
+						Select a row to add its key to the filters without leaving the range; select it again to
+						remove it.
+					</p>
+				{/if}
 			</section>
 
 			<section class="space-y-3" aria-labelledby="usage-trails">
@@ -921,9 +922,9 @@
 						stateKey="trails"
 					/>
 					<p class="text-xs text-base-content/50">
-						Ranked by reported tokens. The trail link opens its existing detail, where that trail's
-						usage already lives. A trail whose runs reported nothing is not listed as a zero-token
-						trail: that is a coverage gap, not a free one. {trailReconciliation}
+						Ranked by reported tokens; the trail link opens that trail's detail, and a trail whose
+						runs reported nothing is omitted rather than shown as zero, because that is a coverage
+						gap. {trailReconciliation}
 					</p>
 				{:else}
 					<p class="text-base-content/70">

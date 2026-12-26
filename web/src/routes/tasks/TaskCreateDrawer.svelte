@@ -135,9 +135,9 @@
 	{:else if bees.length === 0}
 		<div class="alert alert-warning" role="alert">
 			<span>
-				No launchable bees. <code class="font-mono">GET /api/bees</code> lists the bees whose
-				adapter supports interactive sessions, so a colony of script adapters has none — the
-				task is still creatable through <code class="font-mono">paseka task create</code>.
+				No launchable bees. Only bees whose adapter supports interactive sessions can be
+				chosen here; a colony of script adapters has none. Create the task with
+				<code class="font-mono">paseka task create</code> instead.
 			</span>
 		</div>
 	{:else}
@@ -212,7 +212,7 @@
 				/>
 				<span class="fieldset-label">
 					Leave empty for a new trail, or name a standing one to add this task to it. Left empty,
-					both this id and the task id are generated server-side.
+					both this id and the task id are generated for you.
 				</span>
 			</div>
 
@@ -264,9 +264,8 @@
 				<span class="label">Start immediately</span>
 			</label>
 			<span class="-mt-2 text-xs text-base-content/60">
-				Publishes <code class="font-mono">task.ready</code> so a dispatcher picks it up without a
-				trip through the board. Creating and starting both need NATS and a running
-				<code class="font-mono">paseka run</code>.
+				Starts the task as soon as it is created instead of leaving it on the board. The hive
+				runtime must be running for it to start.
 			</span>
 		</div>
 	{/if}

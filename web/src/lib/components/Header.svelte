@@ -255,8 +255,8 @@
 			<StatusBadge status={store.connection} />
 			<span class="text-sm">
 				{store.connection === 'reconnecting'
-					? 'Reconnecting to the console event stream.'
-					: 'The console event stream is unavailable.'}
+					? 'Reconnecting to the console…'
+					: 'Lost connection to the colony console.'}
 			</span>
 		</div>
 	{/if}
@@ -308,7 +308,7 @@
 <Modal
 	open={confirmStop}
 	title="Stop the hive runtime?"
-	description="Active agents lose their NATS connection and unfinished runs are left behind. Operator input already submitted is not affected."
+	description="Active agents lose their connection to the colony and unfinished runs are left behind. Operator input already submitted is not affected."
 	onclose={() => (confirmStop = false)}
 >
 	<p class="text-sm text-base-content/70">

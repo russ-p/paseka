@@ -121,7 +121,7 @@
 			<div class="alert alert-warning" role="alert">
 				<AlertTriangle class="h-5 w-5" strokeWidth={2.5} />
 				<span>
-					Diff truncated at the server’s size cap — open the worktree locally for the full patch.
+					The diff is truncated — open the worktree locally for the full patch.
 				</span>
 			</div>
 		{/if}

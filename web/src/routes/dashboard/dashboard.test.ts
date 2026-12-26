@@ -45,7 +45,7 @@ describe('dashboard route', () => {
 		render(Dashboard, { store, toasts });
 
 		expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument();
-		expect(screen.getByText('Colony snapshot for paseka, refreshed by the dashboard poll.')).toBeInTheDocument();
+		expect(screen.getByText('Colony snapshot for paseka.')).toBeInTheDocument();
 
 		const activeTraces = screen.getByText('Active traces').closest('.stat');
 		expect(activeTraces).toHaveTextContent('2');

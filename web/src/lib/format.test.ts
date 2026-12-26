@@ -1716,8 +1716,10 @@ describe('bee formatters', () => {
 	it('explains a source in a hint only when the hint adds something', () => {
 		expect(configSourceHint({ value: 'x', source: 'config.yaml' })).toEqual([]);
 		expect(configSourceHint(null)).toEqual([]);
-		expect(configSourceHint({ value: 'x', source: 'default' })[0]).toContain('the value the code falls back to');
-		expect(configSourceHint({ value: 'x', source: 'unset' })[0]).toContain('no source');
+		expect(configSourceHint({ value: 'x', source: 'default' })[0]).toBe(
+			'Not set in the config — using the default.'
+		);
+		expect(configSourceHint({ value: 'x', source: 'unset' })[0]).toBe('Not set in the config.');
 		expect(configSourceHint({ value: 'x', source: 'env:PASEKA_NATS_URL' })[0]).toContain(
 			'Editing the file will not change it'
 		);

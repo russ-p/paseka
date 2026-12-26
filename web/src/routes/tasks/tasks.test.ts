@@ -280,9 +280,9 @@ describe('tasks board', () => {
 	it('says what an empty board means instead of showing an empty grid', async () => {
 		const { store } = harness(taskBoard({ groups: [], taskCounts: {} }));
 		render(Tasks, { store });
-		await waitFor(() => expect(screen.getByText('No tasks')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText('No tasks yet')).toBeInTheDocument());
 
-		expect(screen.getByText(/task.plan/)).toBeInTheDocument();
+		expect(screen.getByText('Create one to get started.')).toBeInTheDocument();
 	});
 
 	it('renders two trails that both call a task `_review`', async () => {
@@ -357,6 +357,9 @@ describe('new task drawer', () => {
 		// Nothing is preselected, because dispatching a task to an arbitrary bee is not
 		// a guess the console should make.
 		expect(select.value).toBe('');
+		expect(
+			screen.getByText(/Starts the task as soon as it is created/)
+		).toBeInTheDocument();
 	});
 
 	it('keeps Create disabled until a title or a body and a bee are both there', async () => {
@@ -600,6 +603,10 @@ describe('task detail', () => {
 			toasts: h.toasts
 		});
 
+		expect(
+			await screen.findByText('Stops this task; dependents keep their dependencies.')
+		).toBeInTheDocument();
+		expect(screen.getByText('Skips this task; dependents keep their dependencies.')).toBeInTheDocument();
 		await userEvent.click(await screen.findByRole('button', { name: /Cancel…/ }));
 		await userEvent.type(screen.getByLabelText('Reason (optional)'), 'superseded by the new plan');
 		await userEvent.click(screen.getByRole('button', { name: 'Cancel task' }));
@@ -651,7 +658,9 @@ describe('task detail', () => {
 		const h = harness(taskBoard(), [taskDetail({ runs: [] })]);
 		render(TaskDetail, { store: h.store, traceId: 'trace-01a0bd6963faa14f', taskId: 'task-01' });
 
-		expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
+		expect(
+			await screen.findByText("No runs yet. A task's runs appear once a bee picks this task up.")
+		).toBeInTheDocument();
 	});
 
 	it('survives a null runs list, which is what the server sends for one', async () => {
@@ -686,10 +695,11 @@ describe('task detail', () => {
 		await waitFor(() => expect(store.detailLoading).toBe(false));
 
 		expect(screen.getByRole('button', { name: /Start/ })).toBeInTheDocument();
+		expect(screen.getByText('Starts this task.')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /Retry/ })).not.toBeInTheDocument();
 	});
 
-	it('publishes task.ready on Start and then refreshes the board', async () => {
+	it('starts a task on Start and then refreshes the board', async () => {
 		const calls: string[] = [];
 		stubFetch((url) => {
 			calls.push(url);

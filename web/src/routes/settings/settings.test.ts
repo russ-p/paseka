@@ -108,7 +108,18 @@ describe('settings route', () => {
 		expect(cellNamed('pi', 'Key')).toHaveTextContent('set');
 	});
 
-	it('tells a loader default from a value someone wrote', async () => {
+	it('says the documentation fallback without naming the loader', async () => {
+		const { store } = harness();
+		render(Settings, { store });
+
+		await waitFor(() => expect(screen.getByLabelText('Colony identity')).toBeInTheDocument());
+		// The default hint is portaled to the body, so it is found on the page
+		// rather than inside the Colony identity list.
+		expect(screen.getAllByText('Not set in the config — using the default.').length).toBeGreaterThan(0);
+		expect(screen.queryByText(/loader/i)).not.toBeInTheDocument();
+	});
+
+	it('tells a default from a value someone wrote', async () => {
 		const { store } = harness();
 		render(Settings, { store });
 
@@ -118,8 +129,8 @@ describe('settings route', () => {
 		expect(cellNamed('cursor', 'Binary')).toHaveTextContent('agent (the default)');
 		expect(cellNamed('pi', 'Binary')).toHaveTextContent('pi');
 		expect(cellNamed('pi', 'Binary')).not.toHaveTextContent('default');
-		expect(cellNamed('pi', 'File')).toHaveTextContent('present');
-		expect(cellNamed('cursor', 'File')).toHaveTextContent('inferred');
+		expect(cellNamed('pi', 'File')).toHaveTextContent('YAML');
+		expect(cellNamed('cursor', 'File')).toHaveTextContent('default');
 	});
 
 	it('hides its two widest columns on a phone, because it was the one table that had none', async () => {

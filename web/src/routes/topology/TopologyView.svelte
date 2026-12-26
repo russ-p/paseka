@@ -42,9 +42,8 @@
 		<div class="min-w-0 flex-1 space-y-1">
 			<h1 class="text-3xl font-bold">Topology</h1>
 			<p class="text-base-content/70">
-				What can happen in this colony, read from the committed bee YAML and the colony's
-				<span class="font-mono">auto_invites</span>. It answers with the hive runtime stopped and
-				NATS down, because nothing here is read from the bus.
+				This colony's topology, from the committed bee YAML and the colony's
+				<span class="font-mono">auto_invites</span>.
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
@@ -91,7 +90,7 @@
 				<h2 class="card-title text-xl">No topology to draw</h2>
 				<p class="text-base-content/70">
 					This colony has no bees in <span class="font-mono">.paseka/bees/</span> and no
-					<span class="font-mono">auto_invites</span>, so nothing is wired to the bus yet.
+					<span class="font-mono">auto_invites</span>, so there is nothing to draw yet.
 				</p>
 			</div>
 		</div>
@@ -164,7 +163,7 @@
 				<pre class="max-h-96 overflow-auto rounded-box bg-base-200/50 p-3 font-mono text-xs">{mermaid}</pre>
 			{:else}
 				<p class="text-base-content/70">
-					The server returned no Mermaid for this projection.
+					No Mermaid diagram is available for this topology.
 				</p>
 			{/if}
 		</Section>

@@ -361,8 +361,8 @@
 					</form>
 					<p class="mt-2 text-xs text-base-content/60">
 						A resume starts a <span class="font-mono">new</span> session continuing the provider's
-						conversation, so this one stays on record and the new one links back to it. Needs
-						NATS and a running <code class="font-mono">paseka run</code>.
+						conversation, so this one stays on record and the new one links back to it. The hive
+						runtime must be running for it to start.
 					</p>
 				{/if}
 			</Section>

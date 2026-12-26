@@ -65,7 +65,7 @@
 		<div class="space-y-1">
 			<h1 class="text-3xl font-bold">Dashboard</h1>
 			<p class="text-base-content/70">
-				Colony snapshot for {store.colony ?? 'this colony'}, refreshed by the dashboard poll.
+				Colony snapshot for {store.colony ?? 'this colony'}.
 			</p>
 		</div>
 		<button

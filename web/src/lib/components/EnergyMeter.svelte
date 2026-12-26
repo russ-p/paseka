@@ -64,7 +64,7 @@
 		{/if}
 	{:else}
 		<p class="text-sm text-base-content/60">
-			Honey reserve unavailable — top up when NATS and the task ledger are connected.
+			Honey reserve unavailable — top up when the hive runtime is running.
 		</p>
 	{/if}
 	{#if error}

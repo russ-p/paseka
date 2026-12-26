@@ -118,7 +118,8 @@ describe('system route', () => {
 		// The tile stays, because a first-sample gap is expected rather than a fault,
 		// and it carries the reason rather than a bare dash.
 		expect(tile('system-cpu')).toHaveTextContent('—');
-		expect(document.body.textContent).toContain('difference between two /proc/stat samples');
+		expect(document.body.textContent).toContain('A CPU reading needs two samples');
+		expect(document.body.textContent).not.toContain('/proc');
 	});
 
 	it('names the box and offers the values an operator pastes elsewhere', async () => {
@@ -192,7 +193,7 @@ describe('system route', () => {
 
 		expect(screen.getByText('unavailable')).toBeInTheDocument();
 		const table = await openProcesses();
-		expect(within(table).getByText(/unavailable on this OS/)).toBeInTheDocument();
+		expect(within(table).getByText('No process list is available on this system.')).toBeInTheDocument();
 	});
 
 	it('warns about a partial snapshot without discarding what did arrive', async () => {
@@ -349,7 +350,7 @@ describe('agent CLIs block', () => {
 		await waitFor(() => expect(screen.getByText('Memory')).toBeInTheDocument());
 		const table = await openAgentCLIs();
 
-		expect(within(table).getByText(/the server probed none/)).toBeInTheDocument();
+		expect(within(table).getByText('No agent CLIs were found on this system.')).toBeInTheDocument();
 		expect(screen.getByText('0 of 0 found')).toBeInTheDocument();
 	});
 
