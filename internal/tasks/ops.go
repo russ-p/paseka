@@ -283,9 +283,13 @@ func Start(ctx context.Context, session *LedgerSession, traceID, taskID, agentID
 		return nil, err
 	}
 
+	return publishReady(ctx, session, traceID, agentID, toStart, manifest.Defaults)
+}
+
+func publishReady(ctx context.Context, session *LedgerSession, traceID, agentID string, tasks []taskledger.TaskSnapshot, defaults colony.Defaults) ([]taskledger.TaskSnapshot, error) {
 	var started []taskledger.TaskSnapshot
-	for _, task := range toStart {
-		ev, err := ReadyEvent(traceID, agentID, task, manifest.Defaults)
+	for _, task := range tasks {
+		ev, err := ReadyEvent(traceID, agentID, task, defaults)
 		if err != nil {
 			return nil, err
 		}
