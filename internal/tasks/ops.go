@@ -303,14 +303,8 @@ func publishReady(ctx context.Context, session *LedgerSession, traceID, agentID 
 
 // Retry publishes task.ready to re-queue a failed or stuck running task.
 func Retry(ctx context.Context, session *LedgerSession, traceID, taskID, agentID string) (taskledger.TaskSnapshot, error) {
-	if session == nil || session.Publisher == nil {
-		return taskledger.TaskSnapshot{}, fmt.Errorf("nats url not configured (task retry requires JetStream KV)")
-	}
-	if traceID == "" {
-		return taskledger.TaskSnapshot{}, fmt.Errorf("trace id is required")
-	}
-	if taskID == "" {
-		return taskledger.TaskSnapshot{}, fmt.Errorf("task id is required")
+	if err := validateRetryInputs(session, traceID, taskID); err != nil {
+		return taskledger.TaskSnapshot{}, err
 	}
 
 	snap, err := session.Ledger.Snapshot(traceID)
@@ -337,6 +331,19 @@ func Retry(ctx context.Context, session *LedgerSession, traceID, taskID, agentID
 		return taskledger.TaskSnapshot{}, err
 	}
 	return task, nil
+}
+
+func validateRetryInputs(session *LedgerSession, traceID, taskID string) error {
+	if session == nil || session.Publisher == nil {
+		return fmt.Errorf("nats url not configured (task retry requires JetStream KV)")
+	}
+	if traceID == "" {
+		return fmt.Errorf("trace id is required")
+	}
+	if taskID == "" {
+		return fmt.Errorf("task id is required")
+	}
+	return nil
 }
 
 // CanCloseTask reports whether a task may be retired from the UI.
