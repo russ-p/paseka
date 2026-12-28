@@ -411,20 +411,7 @@ func validateApplySource(opts ApplyOptions) error {
 func prepareCandidate(opts ApplyOptions, manifest Manifest) (preparedCandidate, error) {
 	switch opts.Source {
 	case SourceColony:
-		contents, resolved, err := capture(opts.Context)
-		if err != nil {
-			return preparedCandidate{}, err
-		}
-		inventory := buildInventory(contents, resolved)
-		ref, err := configRef(inventory)
-		if err != nil {
-			return preparedCandidate{}, err
-		}
-		tree, cleanup, err := materializeCandidateTree(ref, contents, inventory)
-		if err != nil {
-			return preparedCandidate{}, err
-		}
-		return preparedCandidate{ref: ref, inventory: inventory, contents: contents, tree: tree, cleanup: cleanup}, nil
+		return prepareCandidateFromColony(opts)
 	case SourceSnapshot:
 		snapshotPath, err := snapshotDirFromManifest(opts.Context.ColonyRoot, opts.TraceID, manifest, opts.SnapshotRef)
 		if err != nil {
@@ -450,6 +437,23 @@ func prepareCandidate(opts ApplyOptions, manifest Manifest) (preparedCandidate, 
 	default:
 		return preparedCandidate{}, fmt.Errorf("trailconfig: unknown apply source %q", opts.Source)
 	}
+}
+
+func prepareCandidateFromColony(opts ApplyOptions) (preparedCandidate, error) {
+	contents, resolved, err := capture(opts.Context)
+	if err != nil {
+		return preparedCandidate{}, err
+	}
+	inventory := buildInventory(contents, resolved)
+	ref, err := configRef(inventory)
+	if err != nil {
+		return preparedCandidate{}, err
+	}
+	tree, cleanup, err := materializeCandidateTree(ref, contents, inventory)
+	if err != nil {
+		return preparedCandidate{}, err
+	}
+	return preparedCandidate{ref: ref, inventory: inventory, contents: contents, tree: tree, cleanup: cleanup}, nil
 }
 
 // prepareCandidateFromActive derives one candidate from the active snapshot and
