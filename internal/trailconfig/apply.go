@@ -1155,6 +1155,25 @@ func blockerLabel(attempt Attempt) string {
 // provenance, so a CLI run that was never linked back to the attempt record
 // still counts.
 func attemptLiveRun(attempt Attempt, evidence []runEvidence) (string, bool) {
+	owned := attemptOwnedRuns(attempt, evidence)
+	agents := make([]string, 0, len(owned))
+	for agentID := range owned {
+		agents = append(agents, agentID)
+	}
+	sort.Strings(agents)
+	for _, agentID := range agents {
+		run := owned[agentID]
+		if !run.readable {
+			return "owns run " + agentID + " with no readable status", true
+		}
+		if !runTerminal(run.state) {
+			return "owns run " + agentID + " which is " + run.state, true
+		}
+	}
+	return "", false
+}
+
+func attemptOwnedRuns(attempt Attempt, evidence []runEvidence) map[string]runEvidence {
 	byAgent := make(map[string]runEvidence, len(evidence))
 	for _, run := range evidence {
 		byAgent[run.agentID] = run
@@ -1175,21 +1194,7 @@ func attemptLiveRun(attempt Attempt, evidence []runEvidence) (string, bool) {
 			owned[run.agentID] = run
 		}
 	}
-	agents := make([]string, 0, len(owned))
-	for agentID := range owned {
-		agents = append(agents, agentID)
-	}
-	sort.Strings(agents)
-	for _, agentID := range agents {
-		run := owned[agentID]
-		if !run.readable {
-			return "owns run " + agentID + " with no readable status", true
-		}
-		if !runTerminal(run.state) {
-			return "owns run " + agentID + " which is " + run.state, true
-		}
-	}
-	return "", false
+	return owned
 }
 
 func uniqueBlockers(blockers []string) []string {
