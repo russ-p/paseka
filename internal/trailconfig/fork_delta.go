@@ -247,12 +247,16 @@ func validatePortableChanges(changed []string) error {
 	return nil
 }
 
+func portablePathEscapes(p string) bool {
+	if p == "." || strings.HasPrefix(p, "../") || path.IsAbs(p) {
+		return true
+	}
+	return strings.Contains(p, "/../") || strings.HasSuffix(p, "/..")
+}
+
 func allowedPortablePath(p string) bool {
 	p = path.Clean(filepath.ToSlash(p))
-	if p == "." || strings.HasPrefix(p, "../") || path.IsAbs(p) {
-		return false
-	}
-	if strings.Contains(p, "/../") || strings.HasSuffix(p, "/..") {
+	if portablePathEscapes(p) {
 		return false
 	}
 	if strings.HasPrefix(p, ".paseka/") {
