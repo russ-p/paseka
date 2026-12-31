@@ -404,12 +404,9 @@ func validatePatchToken(token, name string) error {
 	if token == "" || token == "/dev/null" {
 		return nil
 	}
-	if strings.HasPrefix(token, `"`) {
-		unquoted, err := strconv.Unquote(token)
-		if err != nil {
-			return fmt.Errorf("trailconfig: delta patch%s has an invalid quoted path", patchLabel(name))
-		}
-		token = unquoted
+	token, err := unquotePatchToken(token, name)
+	if err != nil {
+		return err
 	}
 	token = strings.TrimPrefix(token, "a/")
 	token = strings.TrimPrefix(token, "b/")
@@ -421,6 +418,17 @@ func validatePatchToken(token, name string) error {
 		return fmt.Errorf("trailconfig: delta patch%s may not change git metadata", patchLabel(name))
 	}
 	return nil
+}
+
+func unquotePatchToken(token, name string) (string, error) {
+	if !strings.HasPrefix(token, `"`) {
+		return token, nil
+	}
+	unquoted, err := strconv.Unquote(token)
+	if err != nil {
+		return "", fmt.Errorf("trailconfig: delta patch%s has an invalid quoted path", patchLabel(name))
+	}
+	return unquoted, nil
 }
 
 // compareForkCandidate reports the raw file delta, the effective behavioural
