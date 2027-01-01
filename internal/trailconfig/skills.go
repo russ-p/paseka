@@ -72,20 +72,26 @@ func validateCandidateSkills(root string, bees map[string]colony.Bee, profile st
 		}
 	}
 
+	report.Warnings = append(report.Warnings, disabledSkillWarnings(disabledRoles, disabledReason)...)
+	return report, nil
+}
+
+func disabledSkillWarnings(disabledRoles map[string][]string, disabledReason map[string]string) []string {
 	names := make([]string, 0, len(disabledRoles))
 	for name := range disabledRoles {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	warnings := make([]string, 0, len(names))
 	for _, name := range names {
 		roles := disabledRoles[name]
 		sort.Strings(roles)
-		report.Warnings = append(report.Warnings, fmt.Sprintf(
+		warnings = append(warnings, fmt.Sprintf(
 			"skill %q is disabled (%s); skipped for bee(s): %s",
 			name, disabledReason[name], strings.Join(roles, ", "),
 		))
 	}
-	return report, nil
+	return warnings
 }
 
 // formatSkillIssues renders findings exactly as the store reports them, so a
