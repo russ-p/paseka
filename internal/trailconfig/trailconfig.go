@@ -701,13 +701,9 @@ func BindRef(ctx colony.Context, traceID, ref string, revision int) (colony.Cont
 	if loadErr != nil && !errors.Is(loadErr, ErrNoBinding) {
 		return ctx, loadErr
 	}
-	snapshotDir := filepath.Join(SnapshotDir(ctx.ColonyRoot, traceID), ref)
-	if hasManifest {
-		var dirErr error
-		snapshotDir, dirErr = snapshotDirFromManifest(ctx.ColonyRoot, traceID, manifest, ref)
-		if dirErr != nil {
-			return ctx, dirErr
-		}
+	snapshotDir, err := resolveSnapshotDir(ctx.ColonyRoot, traceID, ref, manifest, hasManifest)
+	if err != nil {
+		return ctx, err
 	}
 	inventory, err := loadVerifiedSnapshot(snapshotDir, ref)
 	if err != nil {
@@ -735,6 +731,14 @@ func BindRef(ctx colony.Context, traceID, ref string, revision int) (colony.Cont
 	}
 	bound.ModelAliases = cloneAliases(inventory.Resolved.ModelAliases)
 	return bound, nil
+}
+
+func resolveSnapshotDir(colonyRoot, traceID, ref string, manifest Manifest, hasManifest bool) (string, error) {
+	snapshotDir := filepath.Join(SnapshotDir(colonyRoot, traceID), ref)
+	if !hasManifest {
+		return snapshotDir, nil
+	}
+	return snapshotDirFromManifest(colonyRoot, traceID, manifest, ref)
 }
 
 // captureCodeBase is best-effort: a colony fixture without git still gets a
